@@ -513,6 +513,19 @@ Kỳ vọng: 5 node `is_live=true` (sau `init`).
 
 **Nguyên nhân thường gặp:** Tailscale/firewall chặn **26257** giữa các máy (đặc biệt **M2 MSI**). Container `Up` nhưng gossip/SQL không ổn.
 
+**M2 (MSI) + Docker trong WSL + Tailscale trên Windows:** trong WSL `ss -tlnp` thấy `0.0.0.0:26257` (đúng), nhưng probe **`100.90.x.x:26257` FAIL** vì Tailscale gắn trên **Windows**, cổng WSL chỉ forward ra **`127.0.0.1` trên Windows** (không phải do `local5`). `8080 OK` là ngoại lệ do stack chuyển tiếp khác — đừng `down/up` compose để sửa.
+
+1. **Cách nhanh — portproxy** (PowerShell **Administrator** trên Windows):
+2. **Cách lâu dài — WSL mirrored** (`%UserProfile%\.wslconfig`): `networkingMode=mirrored` → `wsl --shutdown` → mở lại WSL (Docker listen có thể ra được IP Tailscale; kiểm tra lại `probe-m2-ports.sh`).
+
+Portproxy:
+
+```powershell
+cd D:\bank-lab-5nodes
+.\scripts\fix-m2-docker-ports.ps1
+bash ./scripts/probe-m2-ports.sh   # WSL: dong 100.90.x.x phai OK
+```
+
 **Trên từng máy (M1–M5)** — PowerShell Admin:
 
 ```powershell
@@ -527,6 +540,8 @@ nc -zv 100.80.151.97 26257   # M3
 ```
 
 Phải **succeeded**. Sau đó:
+
+**M2 `Restarting (7)` / log `clock synchronization error`:** đồng bộ giờ Windows+WSL (`w32tm /resync`) là cách chuẩn. Lab không muốn NTP: `docker-compose.yml` đã có `--max-offset=5s` — **cả 5 máy** pull cùng file rồi `docker compose up -d --force-recreate crdb` (cùng lúc hoặc M3 trước).
 
 ```bash
 docker compose restart crdb

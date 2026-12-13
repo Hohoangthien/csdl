@@ -15,6 +15,7 @@ services:
       --http-addr=0.0.0.0:8080
       --join=${M1_IP}:26257,${M2_IP}:26257,${M3_IP}:26257,${M4_IP}:26257,${M5_IP}:26257
       --locality=region=vn,zone=${NODE_NAME}
+      --max-offset=5s
       --cache=512MiB --max-sql-memory=512MiB
 
   # ---------- Redis: master (M3) va replica (M2, M4) ----------
