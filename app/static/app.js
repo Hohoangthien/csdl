@@ -6,23 +6,36 @@ function setActiveNav() {
   });
 }
 
-async function apiFetch(url, options) {
+async function apiFetch(url, options, label) {
   var out = document.getElementById('out');
   if (out) {
     out.className = 'loading';
-    out.textContent = 'Dang goi ' + url + '…';
+    out.textContent = 'Đang gọi ' + url + '…';
   }
   try {
+    var t0 = performance.now();
     var res = await fetch(url, options);
+    var clientMs = performance.now() - t0;
     var data = await res.json().catch(function () {
-      return { error: 'Phan hoi khong phai JSON', status: res.status };
+      return { error: 'Phản hồi không phải JSON', status: res.status };
     });
+    if (window.BankPerf) {
+      BankPerf.log(label || 'API lab', {
+        clientMs: clientMs,
+        serverMs: data.ms,
+        source: data.source,
+        cache_status: data.cache_status,
+        ok: res.ok,
+        extra: res.ok ? '' : (data.detail || 'HTTP ' + res.status),
+      });
+    }
     if (!res.ok) {
-      throw new Error(data.detail || data.error || res.statusText || 'Loi HTTP ' + res.status);
+      throw new Error(data.detail || data.error || res.statusText || 'Lỗi HTTP ' + res.status);
     }
     if (out) {
       out.className = '';
-      out.textContent = JSON.stringify(data, null, 2);
+      var foot = window.BankPerf ? '\n\n— ' + BankPerf.perfSummary(data, clientMs) : '';
+      out.textContent = JSON.stringify(data, null, 2) + foot;
     }
     return data;
   } catch (err) {

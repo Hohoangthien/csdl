@@ -86,3 +86,53 @@ docker compose exec crdb ./cockroach node status --insecure
 ```
 
 Chi tiết: `README.md`, Word `Huong_dan_cai_dat_5_may.docx`.
+
+---
+
+## Drop DB + nạp lại `seed.sql` (đổi dữ liệu mẫu, tên khách mới)
+
+**Không** chạy lại `cockroach init`. Cụm 5 nút vẫn phải `node status` đủ 5.
+
+### Một lệnh (PowerShell, từ thư mục repo)
+
+**Local5 (một máy):**
+
+```powershell
+cd D:\bank-lab-5nodes
+.\scripts\reseed.ps1 -Mode local5
+```
+
+**5 máy thật** (chạy trên **M2**, đã `merge-env -Machine 2`):
+
+```powershell
+cd C:\bank-lab
+.\scripts\reseed.ps1 -Mode 5may -Machine 2
+```
+
+Sau đó trên **M3**: `docker compose exec redis_master redis-cli FLUSHDB`  
+Trên **M1**: `docker compose restart app`
+
+### Tay từng bước
+
+**Local5:**
+
+```powershell
+cd D:\bank-lab-5nodes
+Get-Content .\scripts\drop_bank.sql | docker compose -f docker-compose.local5.yml exec -T crdb1 ./cockroach sql --insecure
+Get-Content .\seed.sql | docker compose -f docker-compose.local5.yml exec -T crdb1 ./cockroach sql --insecure
+docker compose -f docker-compose.local5.yml exec crdb1 ./cockroach sql --insecure -e "USE bank; SELECT full_name FROM customers LIMIT 5;"
+docker compose -f docker-compose.local5.yml exec redis1 redis-cli FLUSHDB
+docker compose -f docker-compose.local5.yml restart app
+```
+
+**5 máy (M2):**
+
+```powershell
+cd C:\bank-lab
+.\merge-env.ps1 -Machine 2
+Get-Content .\scripts\drop_bank.sql | docker compose exec -T crdb ./cockroach sql --insecure
+Get-Content .\seed.sql | docker compose exec -T crdb ./cockroach sql --insecure
+docker compose exec crdb ./cockroach sql --insecure -e "USE bank; SELECT full_name FROM customers LIMIT 5;"
+```
+
+Nạp `seed.sql` ~200k tài khoản có thể mất **vài phút**.

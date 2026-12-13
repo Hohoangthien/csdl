@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bank Lab — Lịch sử giao dịch</title>
+  <link rel="stylesheet" href="styles.css?v=7">
+</head>
+<body>
+  <div class="wrap wrap--split">
+    <header class="site">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">📜</div>
+        <div>
+          <h1>Lịch sử / Thống kê giao dịch</h1>
+          <p>Lọc theo tên khách, mã tài khoản — giao dịch chuyển tiền hiện ngay sau khi thành công</p>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Điều hướng">
+        <a href="index.html">Chuyển tiền</a>
+        <a href="accounts.html">Tài khoản</a>
+        <a href="transactions.html" class="active">Lịch sử GD</a>
+        <a href="cluster.html">Trạng thái cụm</a>
+      </nav>
+    </header>
+
+    <div class="page-columns">
+    <section class="card page-main">
+      <div class="tx-stats" id="stats">
+        <div class="tx-stat"><span class="lbl">Tổng giao dịch</span><strong id="statTotal">…</strong></div>
+        <div class="tx-stat"><span class="lbl">Tổng số tiền (toàn hệ thống)</span><strong id="statSum">…</strong></div>
+        <p class="hint" id="statMeta"></p>
+      </div>
+
+      <div class="search-bar">
+        <label class="field">
+          <span>Tên khách / mã TK (nguồn hoặc đích)</span>
+          <input type="text" id="q" placeholder="VD: Nguyễn Văn An hoặc UUID…">
+        </label>
+        <label class="field">
+          <span>Chỉ tài khoản (UUID)</span>
+          <input type="text" id="account" placeholder="Lọc TK nguồn hoặc nhận">
+        </label>
+        <button type="button" class="primary" onclick="search(0)">Tìm kiếm</button>
+        <button type="button" class="secondary" onclick="clearSearch()">Xóa lọc</button>
+      </div>
+      <p class="hint" id="meta">Đang tải…</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Từ</th>
+              <th>Đến</th>
+              <th>Số tiền</th>
+              <th>Mã GD</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span id="pageInfo"></span>
+        <div class="btn-row">
+          <button type="button" class="secondary" id="btnPrev" onclick="prevPage()">Trang trước</button>
+          <button type="button" class="secondary" id="btnNext" onclick="nextPage()">Trang sau</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="card perf-bar perf-aside" aria-label="Nhật ký truy vấn">
+      <div class="perf-controls">
+        <div class="checkbox-row perf-cache-toggle">
+          <input type="checkbox" id="useRedis" checked>
+          <label for="useRedis">Ghi nhật ký thời gian API (Redis chỉ cho tra TK)</label>
+        </div>
+        <button type="button" class="secondary" id="clearPerf">Xóa nhật ký</button>
+      </div>
+      <div class="perf-log-wrap">
+        <h3>Nhật ký thời gian truy vấn</h3>
+        <div class="perf-table-wrap perf-log--tall" aria-live="polite">
+          <table class="perf-table">
+            <thead>
+              <tr>
+                <th>Giờ</th>
+                <th>Thao tác</th>
+                <th>Client</th>
+                <th>Server</th>
+                <th>Nguồn</th>
+                <th>Cache</th>
+              </tr>
+            </thead>
+            <tbody id="perfLog"></tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+    </div>
+
+    <footer class="note">Sắp xếp mới nhất trước · Tối đa 200 dòng / trang</footer>
+  </div>
+  <script src="perf.js?v=7"></script>
+  <script>
+    var limit = 50;
+    var offset = 0;
+    var total = 0;
+    var highlightId = '';
+
+    document.getElementById('q').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') search(0);
+    });
+    document.getElementById('account').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') search(0);
+    });
+
+    function clearSearch() {
+      document.getElementById('q').value = '';
+      document.getElementById('account').value = '';
+      highlightId = '';
+      search(0);
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return '—';
+      try {
+        return new Date(iso).toLocaleString('vi-VN', {
+          day: '2-digit', month: '2-digit', year: 'numeric',
+          hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+      } catch (e) { return iso; }
+    }
+
+    function fmtMoney(s) {
+      var n = Number(s);
+      return isNaN(n) ? s : n.toLocaleString('vi-VN', { minimumFractionDigits: 2 }) + ' ₫';
+    }
+
+    async function loadStats() {
+      try {
+        var wrapped = window.BankPerf
+          ? await BankPerf.fetchJson('Thống kê giao dịch', '/api/transactions/stats')
+          : null;
+        var res = wrapped ? wrapped.res : await fetch('/api/transactions/stats');
+        var data = wrapped ? wrapped.data : await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        document.getElementById('statTotal').textContent = Number(data.total).toLocaleString('vi-VN');
+        document.getElementById('statSum').textContent = fmtMoney(data.sum_amount);
+        var src = data.source ? (' · ' + data.source) : '';
+        document.getElementById('statMeta').textContent =
+          'server ' + data.ms + ' ms' + src + ' (cache ~2 phút sau reseed/chuyển tiền làm mới)';
+      } catch (err) {
+        document.getElementById('statMeta').textContent = 'Thống kê: ' + err.message;
+      }
+    }
+
+    async function search(newOffset) {
+      offset = newOffset;
+      var q = document.getElementById('q').value.trim();
+      var account = document.getElementById('account').value.trim();
+      var url = '/api/transactions?limit=' + limit + '&offset=' + offset;
+      if (q) url += '&q=' + encodeURIComponent(q);
+      if (account) url += '&account_id=' + encodeURIComponent(account);
+      document.getElementById('meta').textContent = 'Đang tải…';
+      try {
+        var wrapped = window.BankPerf
+          ? await BankPerf.fetchJson('Danh sách giao dịch', url)
+          : null;
+        var res = wrapped ? wrapped.res : await fetch(url);
+        var data = wrapped ? wrapped.data : await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        total = data.total;
+        renderTable(data.rows);
+        var clientPart = wrapped ? (' · client ' + BankPerf.roundMs(wrapped.clientMs) + ' ms') : '';
+        document.getElementById('meta').textContent =
+          'server ' + data.ms + ' ms' + clientPart + ' · ' + total.toLocaleString('vi-VN') + ' giao dịch khớp';
+        document.getElementById('pageInfo').textContent =
+          'Hiển thị ' + (total ? offset + 1 : 0) + '–' + Math.min(offset + limit, total) + ' / ' + total;
+        document.getElementById('btnPrev').disabled = offset <= 0;
+        document.getElementById('btnNext').disabled = offset + limit >= total;
+      } catch (err) {
+        document.getElementById('meta').textContent = 'Lỗi: ' + err.message;
+        document.getElementById('tbody').innerHTML = '';
+      }
+    }
+
+    function renderTable(rows) {
+      var tb = document.getElementById('tbody');
+      if (!rows || !rows.length) {
+        tb.innerHTML = '<tr><td colspan="5" style="color:var(--muted);padding:20px">Không có giao dịch phù hợp.</td></tr>';
+        return;
+      }
+      tb.innerHTML = rows.map(function (r) {
+        var hl = highlightId && r.id === highlightId ? ' class="tx-highlight"' : '';
+        var shortId = r.id.slice(0, 8) + '…';
+        return (
+          '<tr' + hl + ' id="tx-' + escapeAttr(r.id) + '">' +
+          '<td class="mono">' + escapeHtml(fmtTime(r.created_at)) + '</td>' +
+          '<td><strong>' + escapeHtml(r.from_name) + '</strong><br><span class="mono" style="font-size:0.75rem;color:var(--muted)">' +
+          escapeHtml(r.from_id.slice(0, 8) + '…') + '</span></td>' +
+          '<td><strong>' + escapeHtml(r.to_name) + '</strong><br><span class="mono" style="font-size:0.75rem;color:var(--muted)">' +
+          escapeHtml(r.to_id.slice(0, 8) + '…') + '</span></td>' +
+          '<td class="num">' + escapeHtml(fmtMoney(r.amount)) + '</td>' +
+          '<td class="mono" title="' + escapeAttr(r.id) + '">' + escapeHtml(shortId) + '</td>' +
+          '</tr>'
+        );
+      }).join('');
+      if (highlightId) {
+        var el = document.getElementById('tx-' + highlightId);
+        if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    }
+    function escapeAttr(s) {
+      return escapeHtml(s);
+    }
+
+    function prevPage() {
+      if (offset > 0) search(Math.max(0, offset - limit));
+    }
+    function nextPage() {
+      if (offset + limit < total) search(offset + limit);
+    }
+
+    (function init() {
+      var p = new URLSearchParams(location.search);
+      if (p.get('q')) document.getElementById('q').value = p.get('q');
+      if (p.get('account')) document.getElementById('account').value = p.get('account');
+      if (p.get('highlight')) highlightId = p.get('highlight');
+      loadStats();
+      search(0);
+    })();
+  </script>
+</body>
+</html>

@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chuyển tiền — Bank Lab</title>
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="transfer.css">
+  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="transfer.css?v=6">
 </head>
 <body>
-  <div class="wrap">
+  <div class="wrap wrap--split">
     <header class="site">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">🏦</div>
@@ -20,11 +20,13 @@
       <nav class="tabs" aria-label="Điều hướng">
         <a href="index.html" class="active">Chuyển tiền</a>
         <a href="accounts.html">Tài khoản</a>
+        <a href="transactions.html">Lịch sử GD</a>
         <a href="cluster.html">Trạng thái cụm</a>
       </nav>
     </header>
 
-    <main class="shell">
+    <div class="page-columns page-columns--transfer">
+    <main class="shell page-main page-main--transfer">
       <!-- Stepper -->
       <ol class="stepper" id="stepper" aria-label="Các bước chuyển tiền">
         <li data-step="1" class="is-current" aria-current="step"><span class="dot">1</span><span class="lbl">Thông tin</span></li>
@@ -44,6 +46,11 @@
 
         <div class="group">
           <span class="group-label" id="srcLabel">Từ tài khoản</span>
+          <div class="acct-quick" id="srcQuickBox">
+            <input type="search" id="srcQuick" placeholder="Nhập tên (VD: Nguyễn Văn An) hoặc mã UUID…" autocomplete="off" aria-describedby="srcQuickHint">
+            <button type="button" class="secondary acct-quick-go" id="srcQuickGo">Tìm</button>
+          </div>
+          <p class="hint acct-quick-hint" id="srcQuickHint">Nhập và bấm Tìm — hoặc mở danh sách ở thẻ bên dưới</p>
           <button type="button" class="acct" id="srcBtn" aria-haspopup="dialog" aria-labelledby="srcLabel srcBtn"></button>
           <p class="field-msg" id="srcMsg" role="alert"></p>
         </div>
@@ -52,6 +59,11 @@
 
         <div class="group">
           <span class="group-label" id="dstLabel">Đến tài khoản</span>
+          <div class="acct-quick" id="dstQuickBox">
+            <input type="search" id="dstQuick" placeholder="Nhập tên hoặc mã UUID người nhận…" autocomplete="off" aria-describedby="dstQuickHint">
+            <button type="button" class="secondary acct-quick-go" id="dstQuickGo">Tìm</button>
+          </div>
+          <p class="hint acct-quick-hint" id="dstQuickHint">Nhập và bấm Tìm — hoặc mở danh sách ở thẻ bên dưới</p>
           <button type="button" class="acct" id="dstBtn" aria-haspopup="dialog" aria-labelledby="dstLabel dstBtn"></button>
           <p class="field-msg" id="dstMsg" role="alert"></p>
         </div>
@@ -113,35 +125,65 @@
 
         <div class="btn-split" id="resultActions"></div>
       </section>
-
-      <!-- Công cụ lab -->
-      <details class="card lab">
-        <summary>
-          <span>🧪 Công cụ thí nghiệm CSDL phân tán</span>
-          <small>Kiểm tra cache Redis, thống kê chi nhánh, EXPLAIN</small>
-        </summary>
-        <div class="lab-body">
-          <label class="field">
-            <span>Mã tài khoản (UUID)</span>
-            <input type="text" id="id" placeholder="Dán mã tài khoản hoặc bấm “Lấy id mẫu”">
-          </label>
-          <div class="checkbox-row">
-            <input type="checkbox" id="cache" checked>
-            <label for="cache">Dùng cache Redis (cache-aside)</label>
-          </div>
-          <div class="toolbar">
-            <button type="button" class="primary" id="labBalance">Tra số dư</button>
-            <button type="button" class="secondary" id="labSample">Lấy 3 id mẫu</button>
-            <button type="button" class="secondary" id="labStats">Thống kê chi nhánh</button>
-            <button type="button" class="secondary" id="labExplain">EXPLAIN thống kê</button>
-          </div>
-          <div class="output-panel">
-            <h3><span class="status-dot pulse"></span> Kết quả API (JSON)</h3>
-            <pre id="out">Chọn thao tác ở trên…</pre>
-          </div>
-        </div>
-      </details>
     </main>
+
+    <aside class="card perf-bar perf-aside perf-aside--transfer" aria-label="So sánh hiệu năng cache">
+      <div class="perf-controls">
+        <div class="checkbox-row perf-cache-toggle">
+          <input type="checkbox" id="useRedis" checked>
+          <label for="useRedis">Dùng cache Redis (cache-aside) — tắt để luôn đọc CockroachDB</label>
+        </div>
+        <button type="button" class="secondary" id="clearPerf">Xóa nhật ký</button>
+      </div>
+      <div class="perf-log-wrap">
+        <h3>Nhật ký thời gian truy vấn</h3>
+        <p class="hint">Cache <strong>off</strong> = đang tắt Redis (đọc CRDB). Tìm TK ~3s nếu không cache — bật Redis để thấy <strong>hit</strong> vài ms.</p>
+        <div class="perf-table-wrap perf-log--tall" aria-live="polite">
+          <table class="perf-table">
+            <thead>
+              <tr>
+                <th scope="col">Giờ</th>
+                <th scope="col">Thao tác</th>
+                <th scope="col">Client</th>
+                <th scope="col">Server</th>
+                <th scope="col">Nguồn</th>
+                <th scope="col">Cache</th>
+              </tr>
+            </thead>
+            <tbody id="perfLog"></tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+    </div>
+
+    <!-- Công cụ lab — full width dưới hàng trái/phải -->
+    <details class="card lab shell page-main--transfer">
+      <summary>
+        <span>🧪 Công cụ thí nghiệm CSDL phân tán</span>
+        <small>Kiểm tra cache Redis, thống kê chi nhánh, EXPLAIN</small>
+      </summary>
+      <div class="lab-body">
+        <label class="field">
+          <span>Mã tài khoản (UUID)</span>
+          <input type="text" id="id" placeholder="Dán mã tài khoản hoặc bấm “Lấy id mẫu”">
+        </label>
+        <div class="checkbox-row">
+          <input type="checkbox" id="cache" checked aria-describedby="cacheHint">
+          <label for="cache" id="cacheHint">Cache Redis (đồng bộ với cột nhật ký bên phải)</label>
+        </div>
+        <div class="toolbar">
+          <button type="button" class="primary" id="labBalance">Tra số dư</button>
+          <button type="button" class="secondary" id="labSample">Lấy 3 id mẫu</button>
+          <button type="button" class="secondary" id="labStats">Thống kê chi nhánh</button>
+          <button type="button" class="secondary" id="labExplain">EXPLAIN thống kê</button>
+        </div>
+        <div class="output-panel">
+          <h3><span class="status-dot pulse"></span> Kết quả API (JSON)</h3>
+          <pre id="out">Chọn thao tác ở trên…</pre>
+        </div>
+      </div>
+    </details>
 
     <footer class="note">Lab CSDL phân tán — CRDB lưu dữ liệu chính, Redis cache &amp; sự kiện</footer>
   </div>
@@ -154,13 +196,15 @@
     </header>
     <div class="picker-search">
       <input type="text" id="pickerQ" placeholder="Tìm theo tên hoặc mã tài khoản" autocomplete="off" aria-label="Tìm tài khoản">
+      <p class="picker-perf" id="pickerPerf" aria-live="polite"></p>
     </div>
     <div class="picker-body" id="pickerBody" aria-live="polite"></div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="perf.js?v=6"></script>
   <script src="app.js"></script>
-  <script src="transfer.js"></script>
+  <script src="transfer.js?v=7"></script>
 </body>
 </html>

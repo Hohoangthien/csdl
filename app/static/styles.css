@@ -40,6 +40,10 @@ body {
   padding: 24px 20px 48px;
 }
 
+.wrap--split {
+  max-width: min(100%, 1520px);
+}
+
 header.site {
   display: flex;
   flex-wrap: wrap;
@@ -396,6 +400,243 @@ footer.note {
   text-align: center;
   font-size: 0.75rem;
   color: var(--muted);
+}
+
+/* ---------- Layout hai cột: nội dung + nhật ký hiệu năng ---------- */
+.page-columns {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 20px;
+  width: 100%;
+}
+
+.page-columns .page-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.page-columns .perf-aside {
+  flex: 1 1 420px;
+  width: auto;
+  min-width: 360px;
+  max-width: 58%;
+  align-self: flex-start;
+}
+
+@media (max-width: 720px) {
+  .page-columns {
+    flex-direction: column;
+    flex-wrap: wrap;
+  }
+
+  .page-columns .perf-aside {
+    flex: 1 1 auto;
+    width: 100%;
+    order: 2;
+  }
+
+  .page-columns .page-main {
+    order: 1;
+  }
+
+  .perf-aside {
+    position: static !important;
+    max-height: none !important;
+  }
+
+  .perf-log--tall {
+    max-height: 240px !important;
+  }
+}
+
+/* ---------- Nhật ký hiệu năng (perf.js) ---------- */
+.perf-bar {
+  margin-bottom: 0;
+}
+
+.perf-aside {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+}
+
+.perf-aside .perf-log-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.perf-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+  margin-bottom: 14px;
+}
+
+.perf-aside .perf-controls .secondary {
+  width: 100%;
+}
+
+.perf-cache-toggle {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.perf-cache-toggle label {
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.perf-log-wrap h3 {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+}
+
+.perf-log-wrap .hint {
+  font-size: 0.75rem;
+  margin: 0 0 10px;
+}
+
+.perf-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.perf-table-wrap.perf-log--tall {
+  max-height: calc(100vh - 240px);
+  min-height: 280px;
+}
+
+table.perf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+table.perf-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+table.perf-table th {
+  padding: 6px 5px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+table.perf-table td {
+  padding: 5px 5px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  vertical-align: top;
+}
+
+table.perf-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+table.perf-table td.perf-time {
+  font-family: var(--mono);
+  white-space: nowrap;
+  color: var(--text);
+}
+
+table.perf-table td.perf-label {
+  max-width: 14rem;
+  word-break: break-word;
+}
+
+table.perf-table td.perf-num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+}
+
+table.perf-table th:nth-child(n + 3),
+table.perf-table td.perf-num,
+table.perf-table td.perf-src,
+table.perf-table td.perf-cache {
+  text-align: center;
+}
+
+table.perf-table td.perf-src {
+  font-family: var(--mono);
+  text-transform: lowercase;
+}
+
+table.perf-table tbody tr.hit td {
+  color: var(--success);
+}
+
+table.perf-table tbody tr.hit td.perf-time {
+  color: var(--success);
+}
+
+table.perf-table tbody tr.fail td {
+  color: var(--danger);
+}
+
+table.perf-table tbody tr:hover td {
+  background: rgba(61, 156, 245, 0.06);
+}
+
+.tx-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tx-stat {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.tx-stat .lbl {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.tx-stat strong {
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+table.data tr.tx-highlight td {
+  background: var(--success-bg);
+  box-shadow: inset 3px 0 0 var(--success);
+}
+
+.picker-perf {
+  margin: 6px 0 0;
+  font-size: 0.75rem;
+  font-family: var(--mono);
+  color: var(--muted);
+  min-height: 1.2em;
 }
 
 .search-bar {

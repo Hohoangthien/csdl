@@ -5,6 +5,68 @@
   margin: 0 auto;
 }
 
+.page-main.shell {
+  max-width: 640px;
+  margin: 0;
+  width: 100%;
+}
+
+/* Hai cột: chuyển tiền (trái) + nhật ký (phải) — luôn nằm ngang trên màn hình rộng */
+.page-columns--transfer {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start;
+  gap: 20px;
+  min-height: min(70vh, 520px);
+}
+
+.page-main--transfer.shell {
+  flex: 1 1 0;
+  max-width: none;
+  min-width: 0;
+}
+
+.page-columns--transfer .page-main--transfer {
+  flex: 0 1 720px;
+  max-width: min(720px, 42vw);
+}
+
+.perf-aside--transfer {
+  flex: 1 1 520px !important;
+  width: auto !important;
+  min-width: min(420px, 100%);
+  max-width: none;
+  position: sticky;
+  top: 12px;
+}
+
+.page-columns--transfer .perf-table-wrap.perf-log--tall {
+  min-height: min(72vh, 640px);
+  max-height: calc(100vh - 88px);
+}
+
+.perf-aside--transfer .perf-table-wrap {
+  overflow-x: auto;
+}
+
+details.lab.shell.page-main--transfer {
+  max-width: 720px;
+  margin-top: 20px;
+}
+
+@media (max-width: 720px) {
+  .page-columns--transfer {
+    flex-direction: column !important;
+    min-height: 0;
+  }
+
+  .perf-aside--transfer {
+    width: 100% !important;
+    flex: 1 1 auto !important;
+    position: static;
+  }
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -177,6 +239,18 @@ button:disabled {
   grid-template-columns: 1fr 1fr;
 }
 
+.btn-split.triple {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.btn-split a.btn-lg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  text-align: center;
+}
+
 .icon-btn {
   width: 34px;
   height: 34px;
@@ -268,8 +342,49 @@ button.is-busy .spinner {
   font-size: 0.9rem;
 }
 
-/* ---------- Account selector ---------- */
+/* ---------- Quick search + account selector ---------- */
+.acct-quick {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.acct-quick input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.9rem;
+}
+
+.acct-quick input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.acct-quick.invalid input {
+  border-color: var(--danger);
+}
+
+.acct-quick-go {
+  flex: 0 0 auto;
+  padding-left: 14px;
+  padding-right: 14px;
+  white-space: nowrap;
+}
+
+.acct-quick-hint {
+  margin: -2px 0 10px;
+  font-size: 0.72rem;
+}
+
 button.acct {
+  margin-top: 0;
+}
   position: relative;
   display: flex;
   align-items: center;

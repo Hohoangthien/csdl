@@ -96,21 +96,61 @@
     return { id: r.id, name: r.full_name, balance: Number(r.balance), branch: r.branch_id };
   }
 
+  function cacheFlag(opts) {
+    opts = opts || {};
+    if (opts.cache === true || opts.cache === false) return opts.cache;
+    return window.BankPerf ? BankPerf.useRedisCache() : true;
+  }
+
   async function fetchAccounts(q, limit, opts) {
     opts = opts || {};
-    var url = '/api/accounts?limit=' + limit + '&offset=0&cache=' + (opts.cache !== false);
+    var useCache = cacheFlag(opts);
+    var url = '/api/accounts?limit=' + limit + '&offset=0&cache=' + useCache;
     if (q) url += '&q=' + encodeURIComponent(q);
+    var label = q ? 'Tìm tài khoản (picker)' : 'Danh sách tài khoản (picker)';
+    if (window.BankPerf) {
+      var wrapped = await BankPerf.fetchJson(label, url, { signal: opts.signal });
+      if (!wrapped.res.ok) throw new Error(wrapped.data.detail || ('Lỗi HTTP ' + wrapped.res.status));
+      return {
+        rows: (wrapped.data.rows || []).map(toAccount),
+        meta: {
+          clientMs: wrapped.clientMs,
+          serverMs: wrapped.data.ms,
+          source: wrapped.data.source,
+          cache_status: wrapped.data.cache_status,
+        },
+      };
+    }
     var res = await fetch(url, { signal: opts.signal });
     var data = await res.json().catch(function () { return {}; });
     if (!res.ok) throw new Error(data.detail || ('Lỗi HTTP ' + res.status));
-    return (data.rows || []).map(toAccount);
+    return { rows: (data.rows || []).map(toAccount), meta: {} };
   }
 
-  async function resolveAccount(id) {
+  async function resolveAccount(id, opts) {
     if (!UUID_RE.test(id)) return null;
-    var rows = await fetchAccounts(id, 5, { cache: false });
-    var key = id.toLowerCase();
-    return rows.filter(function (a) { return a.id.toLowerCase() === key; })[0] || null;
+    opts = opts || {};
+    var useCache = cacheFlag(opts);
+    var url = '/api/account/' + encodeURIComponent(id) + '?cache=' + useCache;
+    var label = 'Tra số dư tài khoản';
+    if (window.BankPerf) {
+      var wrapped = await BankPerf.fetchJson(label, url, { signal: opts.signal });
+      if (!wrapped.res.ok) return null;
+      var d = wrapped.data.data || wrapped.data;
+      if (!d || !d.id) return null;
+      return {
+        id: d.id,
+        name: d.full_name || d.name || (opts.fallbackName || '—'),
+        balance: Number(d.balance),
+        branch: d.branch_id,
+      };
+    }
+    var res = await fetch(url, { signal: opts.signal });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) return null;
+    var row = data.data || data;
+    if (!row || !row.id) return null;
+    return { id: row.id, name: row.full_name || row.name, balance: Number(row.balance), branch: row.branch_id };
   }
 
   /* ---------- Gần đây ---------- */
@@ -155,14 +195,88 @@
   /* ---------- Chọn tài khoản (dialog) ---------- */
   var picker = { role: null, timer: null, ctrl: null };
 
-  function openPicker(role) {
+  function openPicker(role, initialQ) {
     picker.role = role;
     $('#pickerTitle').textContent = role === 'src' ? 'Chọn tài khoản nguồn' : 'Chọn người nhận';
-    $('#pickerQ').value = '';
+    var q = initialQ == null ? '' : String(initialQ);
+    $('#pickerQ').value = q;
     var d = $('#picker');
     if (!d.open) d.showModal();
     $('#pickerQ').focus();
-    runPickerSearch('');
+    runPickerSearch(q);
+  }
+
+  function assignAccount(role, acc) {
+    if (role === 'src') {
+      state.src = acc;
+      state.touched.src = true;
+      renderSrc();
+    } else {
+      state.dst = acc;
+      state.touched.dst = true;
+      renderDst();
+    }
+    syncQuickFromState(role);
+    paint();
+  }
+
+  function syncQuickFromState(role) {
+    var input = role === 'src' ? $('#srcQuick') : $('#dstQuick');
+    var acc = role === 'src' ? state.src : state.dst;
+    if (input && document.activeElement !== input) {
+      input.value = acc ? acc.name : '';
+    }
+  }
+
+  async function applyQuickSearch(role) {
+    var input = role === 'src' ? $('#srcQuick') : $('#dstQuick');
+    var q = input.value.trim();
+    if (!q) {
+      toast('Nhập tên hoặc mã tài khoản');
+      input.focus();
+      return;
+    }
+    var other = role === 'src' ? state.dst : state.src;
+    var btn = role === 'src' ? $('#srcQuickGo') : $('#dstQuickGo');
+    btn.disabled = true;
+    try {
+      if (UUID_RE.test(q)) {
+        var fresh = await resolveAccount(q);
+        if (!fresh) {
+          toast('Không tìm thấy tài khoản với mã này');
+          return;
+        }
+        if (other && other.id === fresh.id) {
+          toast(role === 'src' ? 'Trùng với tài khoản nhận' : 'Trùng với tài khoản nguồn');
+          return;
+        }
+        assignAccount(role, fresh);
+        toast('Đã chọn ' + fresh.name);
+        return;
+      }
+      var result = await fetchAccounts(q, 8);
+      var rows = result.rows.filter(function (a) { return !other || other.id !== a.id; });
+      if (!rows.length) {
+        toast('Không tìm thấy tài khoản phù hợp');
+        return;
+      }
+      if (rows.length === 1) {
+        var pick = rows[0];
+        if (role === 'src') {
+          var again = await resolveAccount(pick.id, { fallbackName: pick.name });
+          if (again) pick = again;
+        }
+        assignAccount(role, pick);
+        toast('Đã chọn ' + pick.name);
+        return;
+      }
+      toast('Có ' + rows.length + ' kết quả — chọn trong danh sách');
+      openPicker(role, q);
+    } catch (err) {
+      toast('Lỗi tìm kiếm: ' + (err.message || err));
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   function closePicker() {
@@ -189,6 +303,15 @@
       side + '</button>';
   }
 
+  function setPickerPerf(meta) {
+    var el = $('#pickerPerf');
+    if (!el) return;
+    if (!meta || meta.clientMs == null) { el.textContent = ''; return; }
+    el.textContent = window.BankPerf
+      ? BankPerf.perfSummary({ ms: meta.serverMs, source: meta.source, cache_status: meta.cache_status }, meta.clientMs)
+      : '';
+  }
+
   function runPickerSearch(q) {
     var body = $('#pickerBody');
     var role = picker.role;
@@ -196,8 +319,11 @@
     picker.ctrl = new AbortController();
     var ctrl = picker.ctrl;
     body.innerHTML = skeleton();
+    setPickerPerf(null);
 
-    fetchAccounts(q, 8, { signal: ctrl.signal }).then(function (rows) {
+    fetchAccounts(q, 8, { signal: ctrl.signal }).then(function (result) {
+      var rows = result.rows;
+      setPickerPerf(result.meta);
       picker.rows = {};
       var html = '';
       var disabledReason = role === 'src' ? 'Đang là người nhận' : 'Đang là tài khoản nguồn';
@@ -224,6 +350,7 @@
       body.innerHTML = html;
     }).catch(function (err) {
       if (err.name === 'AbortError') return;
+      setPickerPerf(null);
       body.innerHTML = '<p class="picker-empty">Không tải được danh sách: ' + esc(err.message) + '</p>';
     });
   }
@@ -234,11 +361,11 @@
     if (!acc) return;
     // Làm mới số dư/ thông tin mới nhất trước khi dùng (tránh dữ liệu cache cũ)
     try {
-      var fresh = await resolveAccount(id);
+      var fresh = await resolveAccount(id, { fallbackName: acc.name });
       if (fresh) acc = fresh;
     } catch (e) { /* dùng dữ liệu đã có */ }
-    if (role === 'src') { state.src = acc; state.touched.src = true; renderSrc(); }
-    else { state.dst = acc; state.touched.dst = true; renderDst(); }
+    if (role === 'src') { state.src = acc; state.touched.src = true; renderSrc(); syncQuickFromState('src'); }
+    else { state.dst = acc; state.touched.dst = true; renderDst(); syncQuickFromState('dst'); }
     closePicker();
     paint();
     var next = role === 'src' ? (state.dst ? '#amount' : '#dstBtn') : '#amount';
@@ -283,10 +410,11 @@
   function paint() {
     var m = errors();
     var t = state.touched;
-    [['src', '#srcMsg', '#srcBtn'], ['dst', '#dstMsg', '#dstBtn'], ['amt', '#amtMsg', '#amountBox']].forEach(function (k) {
+    [['src', '#srcMsg', '#srcBtn', '#srcQuickBox'], ['dst', '#dstMsg', '#dstBtn', '#dstQuickBox'], ['amt', '#amtMsg', '#amountBox']].forEach(function (k) {
       var show = t[k[0]] && m[k[0]];
       $(k[1]).textContent = show ? m[k[0]] : '';
       $(k[2]).classList.toggle('invalid', !!show);
+      if (k[3]) $(k[3]).classList.toggle('invalid', !!show);
     });
     $('#amountWords').textContent = amountWords(state.amount);
     Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (c) {
@@ -315,7 +443,7 @@
   function toConfirm() {
     state.touched = { src: true, dst: true, amt: true };
     var m = paint();
-    var first = m.src ? '#srcBtn' : m.dst ? '#dstBtn' : m.amt ? '#amount' : null;
+    var first = m.src ? '#srcQuick' : m.dst ? '#dstQuick' : m.amt ? '#amount' : null;
     if (first) { $(first).focus(); return; }
 
     $('#cfAmount').textContent = money(state.amount);
@@ -356,10 +484,21 @@
       var url = '/api/transfer?src=' + encodeURIComponent(snapshot.src.id) +
         '&dst=' + encodeURIComponent(snapshot.dst.id) +
         '&amount=' + encodeURIComponent(snapshot.amount);
+      var t0 = performance.now();
       var res = await fetch(url, { method: 'POST', signal: ctrl.signal });
+      var clientMs = performance.now() - t0;
       var data = await res.json().catch(function () { return {}; });
+      if (window.BankPerf) {
+        BankPerf.log('Chuyển tiền (POST)', {
+          clientMs: clientMs,
+          serverMs: data.ms,
+          source: data.source,
+          ok: res.ok,
+          extra: res.ok ? '' : failMessage(res.status, data),
+        });
+      }
       if (!res.ok) showFail(failMessage(res.status, data), false);
-      else await showSuccess(snapshot, data, started);
+      else await showSuccess(snapshot, data, started, clientMs);
     } catch (err) {
       showFail('Không nhận được phản hồi từ hệ thống nên chưa rõ giao dịch đã được thực hiện hay chưa. Hãy kiểm tra số dư trước khi chuyển lại để tránh trùng giao dịch.', true);
     } finally {
@@ -388,7 +527,7 @@
     $('#resultSub').textContent = sub;
   }
 
-  async function showSuccess(s, data, started) {
+  async function showSuccess(s, data, started, clientMs) {
     saveRecent(s.dst);
     var now = new Date();
     var newBalance = s.src.balance - s.amount - FEE;
@@ -410,7 +549,9 @@
       row('Đến tài khoản', acctCell(s.dst)) +
       row('Phí giao dịch', '<span class="free">Miễn phí</span>') +
       row('Số dư còn lại', money(newBalance)) +
-      row('Thời gian xử lý', esc(data.ms) + ' ms' + (data.retries ? ' · thử lại ' + esc(data.retries) + ' lần' : ''));
+      row('Thời gian xử lý', esc(data.ms) + ' ms (server)' +
+        (clientMs != null ? ' · ' + (window.BankPerf ? BankPerf.roundMs(clientMs) : Math.round(clientMs)) + ' ms (client)' : '') +
+        (data.retries ? ' · thử lại ' + esc(data.retries) + ' lần' : ''));
     $('#receipt').innerHTML = html;
 
     state.attempt = {
@@ -425,9 +566,17 @@
       ].join('\n')
     };
 
-    $('#resultActions').className = 'btn-split even';
+    var historyUrl = 'transactions.html?account=' + encodeURIComponent(s.src.id);
+    if (data.transaction_id) {
+      historyUrl += '&highlight=' + encodeURIComponent(data.transaction_id);
+    } else {
+      historyUrl += '&q=' + encodeURIComponent(s.src.name);
+    }
+
+    $('#resultActions').className = 'btn-split triple';
     $('#resultActions').innerHTML =
       '<button type="button" class="secondary btn-lg" id="rcCopy">Sao chép biên lai</button>' +
+      '<a class="secondary btn-lg" id="rcHistory" href="' + esc(historyUrl) + '">Xem lịch sử GD</a>' +
       '<button type="button" class="primary btn-lg" id="rcNew">Giao dịch mới</button>';
     $('#rcNew').focus();
   }
@@ -481,6 +630,8 @@
     state.amount = 0;
     state.touched = {};
     $('#amount').value = '';
+    if ($('#srcQuick')) $('#srcQuick').value = state.src ? state.src.name : '';
+    if ($('#dstQuick')) $('#dstQuick').value = '';
     renderSrc();
     renderDst();
     paint();
@@ -493,12 +644,19 @@
     var btn = $('#sampleBtn');
     btn.disabled = true;
     try {
-      var res = await fetch('/api/sample_ids?n=2');
-      var data = await res.json();
+      var data;
+      if (window.BankPerf) {
+        var r = await BankPerf.fetchJson('Lấy mã tài khoản mẫu', '/api/sample_ids?n=2');
+        if (!r.res.ok) throw new Error('empty');
+        data = r.data;
+      } else {
+        var res = await fetch('/api/sample_ids?n=2');
+        data = await res.json();
+      }
       if (!data.ids || data.ids.length < 2) throw new Error('empty');
       var pair = await Promise.all([resolveAccount(data.ids[0]), resolveAccount(data.ids[1])]);
-      if (pair[0]) { state.src = pair[0]; renderSrc(); }
-      if (pair[1]) { state.dst = pair[1]; renderDst(); }
+      if (pair[0]) { state.src = pair[0]; renderSrc(); syncQuickFromState('src'); }
+      if (pair[1]) { state.dst = pair[1]; renderDst(); syncQuickFromState('dst'); }
       state.touched = {};
       paint();
       $('#amount').focus();
@@ -512,12 +670,20 @@
   function bind() {
     $('#srcBtn').addEventListener('click', function () { openPicker('src'); });
     $('#dstBtn').addEventListener('click', function () { openPicker('dst'); });
+    $('#srcQuickGo').addEventListener('click', function () { applyQuickSearch('src'); });
+    $('#dstQuickGo').addEventListener('click', function () { applyQuickSearch('dst'); });
+    $('#srcQuick').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); applyQuickSearch('src'); }
+    });
+    $('#dstQuick').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); applyQuickSearch('dst'); }
+    });
     $('#pickerClose').addEventListener('click', closePicker);
     $('#picker').addEventListener('click', function (e) { if (e.target === this) closePicker(); });
     $('#pickerQ').addEventListener('input', function (e) {
       clearTimeout(picker.timer);
       var q = e.target.value.trim();
-      picker.timer = setTimeout(function () { runPickerSearch(q); }, 280);
+      picker.timer = setTimeout(function () { runPickerSearch(q); }, 450);
     });
     $('#pickerBody').addEventListener('click', function (e) {
       var b = e.target.closest('button.pick');
@@ -549,17 +715,27 @@
     });
 
     // Công cụ lab
+    var labCache = $('#cache');
+    if (labCache) {
+      labCache.addEventListener('change', function () {
+        var top = $('#useRedis');
+        if (top) top.checked = labCache.checked;
+      });
+    }
+
     $('#labBalance').addEventListener('click', function () {
       var v = $('#id').value.trim();
       if (!v) { $('#out').className = 'error'; $('#out').textContent = 'Nhập mã tài khoản.'; return; }
-      apiFetch('/api/account/' + encodeURIComponent(v) + '?cache=' + $('#cache').checked).catch(function () {});
+      apiFetch('/api/account/' + encodeURIComponent(v) + '?cache=' + (window.BankPerf ? BankPerf.useRedisCache() : $('#cache').checked), {}, 'Tra số dư (lab)').catch(function () {});
     });
     $('#labSample').addEventListener('click', function () {
-      apiFetch('/api/sample_ids?n=3').then(fillSampleIds).catch(function () {});
+      apiFetch('/api/sample_ids?n=3', {}, 'Mã mẫu (lab)').then(fillSampleIds).catch(function () {});
     });
-    $('#labStats').addEventListener('click', function () { apiFetch('/api/stats/branch').catch(function () {}); });
+    $('#labStats').addEventListener('click', function () {
+      apiFetch('/api/stats/branch', {}, 'Thống kê chi nhánh').catch(function () {});
+    });
     $('#labExplain').addEventListener('click', function () {
-      apiFetch('/api/explain?q=' + encodeURIComponent('SELECT branch_id,count(*) FROM accounts GROUP BY branch_id')).catch(function () {});
+      apiFetch('/api/explain?q=' + encodeURIComponent('SELECT branch_id,count(*) FROM accounts GROUP BY branch_id'), {}, 'EXPLAIN truy vấn').catch(function () {});
     });
   }
 
@@ -574,8 +750,14 @@
     var to = p.get('to');
     if (id) $('#id').value = id;
     try {
-      if (id) { var a = await resolveAccount(id); if (a) { state.src = a; renderSrc(); } }
-      if (to) { var b = await resolveAccount(to); if (b) { state.dst = b; renderDst(); } }
+      if (id) {
+        var a = await resolveAccount(id);
+        if (a) { state.src = a; renderSrc(); syncQuickFromState('src'); }
+      }
+      if (to) {
+        var b = await resolveAccount(to);
+        if (b) { state.dst = b; renderDst(); syncQuickFromState('dst'); }
+      }
       paint();
     } catch (e) { /* bỏ qua, người dùng tự chọn */ }
   }

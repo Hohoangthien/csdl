@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ngân hàng phân tán — Danh sách tài khoản</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
-  <div class="wrap">
+  <div class="wrap wrap--split">
     <header class="site">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">📋</div>
@@ -19,22 +19,21 @@
       <nav class="tabs" aria-label="Dieu huong">
         <a href="index.html">Chuyển tiền</a>
         <a href="accounts.html" class="active">Tài khoản</a>
+        <a href="transactions.html">Lịch sử GD</a>
         <a href="cluster.html">Trạng thái cụm</a>
       </nav>
     </header>
 
-    <section class="card">
+    <div class="page-columns">
+    <section class="card page-main">
       <div class="search-bar">
         <label class="field">
           <span>Từ khóa (tên hoặc một phần UUID)</span>
-          <input type="text" id="q" placeholder="VD: KH 12 hoặc 8f3a2b1c-…">
+          <input type="text" id="q" placeholder="VD: Trần Thị Mai hoặc 8f3a2b1c-…">
         </label>
         <button type="button" class="primary" onclick="search(0)">Tìm kiếm</button>
         <button type="button" class="secondary" onclick="clearSearch()">Xóa lọc</button>
-        <div class="checkbox-row" style="margin:0;width:100%">
-          <input type="checkbox" id="cache" checked>
-          <label for="cache">Cache Redis (theo từ khóa + trang)</label>
-        </div>
+        <p class="hint" style="width:100%;margin:0">Cache Redis điều khiển ở cột nhật ký bên phải.</p>
       </div>
       <p class="hint" id="meta">Đang tải…</p>
       <div class="table-wrap">
@@ -60,8 +59,38 @@
       </div>
     </section>
 
+    <aside class="card perf-bar perf-aside" aria-label="So sánh hiệu năng cache">
+      <div class="perf-controls">
+        <div class="checkbox-row perf-cache-toggle">
+          <input type="checkbox" id="useRedis" checked>
+          <label for="useRedis">Dùng cache Redis — tắt để đọc CockroachDB</label>
+        </div>
+        <button type="button" class="secondary" id="clearPerf">Xóa nhật ký</button>
+      </div>
+      <div class="perf-log-wrap">
+        <h3>Nhật ký thời gian truy vấn</h3>
+        <div class="perf-table-wrap perf-log--tall" aria-live="polite">
+          <table class="perf-table">
+            <thead>
+              <tr>
+                <th scope="col">Giờ</th>
+                <th scope="col">Thao tác</th>
+                <th scope="col">Client</th>
+                <th scope="col">Server</th>
+                <th scope="col">Nguồn</th>
+                <th scope="col">Cache</th>
+              </tr>
+            </thead>
+            <tbody id="perfLog"></tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+    </div>
+
     <footer class="note">Tối đa 200 dòng / trang · Sắp xếp theo số dư giảm dần</footer>
   </div>
+  <script src="perf.js?v=6"></script>
   <script src="app.js"></script>
   <script>
     var limit = 50;
@@ -80,19 +109,24 @@
     async function search(newOffset) {
       offset = newOffset;
       var q = document.getElementById('q').value.trim();
-      var url = '/api/accounts?limit=' + limit + '&offset=' + offset + '&cache=' + document.getElementById('cache').checked;
+      var useCache = window.BankPerf ? BankPerf.useRedisCache() : true;
+      var url = '/api/accounts?limit=' + limit + '&offset=' + offset + '&cache=' + useCache;
       if (q) url += '&q=' + encodeURIComponent(q);
       document.getElementById('meta').textContent = 'Đang tải…';
       try {
-        var res = await fetch(url);
-        var data = await res.json();
+        var wrapped = window.BankPerf
+          ? await BankPerf.fetchJson('Tìm danh sách tài khoản', url)
+          : null;
+        var res = wrapped ? wrapped.res : await fetch(url);
+        var data = wrapped ? wrapped.data : await res.json();
         if (!res.ok) throw new Error(data.detail || res.statusText);
         total = data.total;
         renderTable(data.rows);
+        var clientPart = wrapped ? (' · client ' + BankPerf.roundMs(wrapped.clientMs) + ' ms') : '';
         var src = data.source ? (' · nguồn: ' + data.source) : '';
         var cs = data.cache_status ? (' · cache: ' + data.cache_status) : '';
         document.getElementById('meta').textContent =
-          data.ms + ' ms' + src + cs + ' · ' + total.toLocaleString('vi-VN') + ' tài khoản khớp';
+          'server ' + data.ms + ' ms' + clientPart + src + cs + ' · ' + total.toLocaleString('vi-VN') + ' tài khoản khớp';
         document.getElementById('pageInfo').textContent =
           'Hiển thị ' + (total ? offset + 1 : 0) + '–' + Math.min(offset + limit, total) + ' / ' + total;
         document.getElementById('btnPrev').disabled = offset <= 0;
@@ -118,7 +152,8 @@
           '<td class="mono" title="' + escapeAttr(r.id) + '">' + escapeHtml(r.id) + '</td>' +
           '<td class="num">' + balStr + '</td>' +
           '<td>' + r.branch_id + '</td>' +
-          '<td><a class="row-link" href="index.html?id=' + encodeURIComponent(r.id) + '">Chuyển tiền</a></td>' +
+          '<td><a class="row-link" href="index.html?id=' + encodeURIComponent(r.id) + '">Chuyển tiền</a> · ' +
+          '<a class="row-link" href="transactions.html?account=' + encodeURIComponent(r.id) + '">GD</a></td>' +
           '</tr>'
         );
       }).join('');

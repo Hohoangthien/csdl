@@ -5,7 +5,8 @@ Một thư mục, một `docker-compose.yml` dùng cho cả 5 máy. Máy nào ch
 **Hướng dẫn cài 5 máy:**  
 - Bảng lệnh từng máy (Markdown): **[docs/LENH_TUNG_MAY.md](docs/LENH_TUNG_MAY.md)**  
 - Word đầy đủ: [docs/Huong_dan_cai_dat_5_may.docx](docs/Huong_dan_cai_dat_5_may.docx) (mục **2.3–2.4** = lệnh kết nối M1–M5)  
-- Tạo lại Word: `python scripts/build_huong_dan_docx.py`
+- Tạo lại Word: `python scripts/build_huong_dan_docx.py`  
+- **Mở rộng / thí nghiệm (bench, failover, CAP):** [docs/MO_RONG_HUONG_DAN.md](docs/MO_RONG_HUONG_DAN.md)
 **Bộ này chưa được chạy thử trên 5 máy thật.** Bản một máy (`bank-lab-single`) đã chạy tốt và là nền của bộ này.
 
 | Máy | Tệp vai trò | Chạy gì |

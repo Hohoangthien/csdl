@@ -194,6 +194,17 @@ services:
       SENTINELS: sentinel1:26379,sentinel2:26379,sentinel3:26379
     depends_on: [app]
 
+  tools:
+    build: ./app
+    profiles: [tools]
+    networks: [local5]
+    command: python --version
+    environment:
+      API_URL: http://app:8000
+      SENTINELS: sentinel1:26379,sentinel2:26379,sentinel3:26379
+      MASTER_IP: redis1
+      REPLICA_IP: redis2
+
 networks:
   local5:
 
