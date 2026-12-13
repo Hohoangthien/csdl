@@ -1,0 +1,138 @@
+# Mot tep compose dung chung cho ca 5 may. Moi may chi khac nhau o COMPOSE_PROFILES trong .env.
+services:
+  # ---------- CockroachDB: chay tren ca 5 may ----------
+  crdb:
+    image: cockroachdb/cockroach:${CRDB_VERSION}
+    profiles: [crdb]
+    container_name: crdb
+    restart: unless-stopped
+    ports: ['26257:26257', '8080:8080']
+    volumes: ['crdb-data:/cockroach/cockroach-data']
+    command: >
+      start --insecure
+      --listen-addr=0.0.0.0:26257
+      --advertise-addr=${NODE_IP}:26257
+      --http-addr=0.0.0.0:8080
+      --join=${M1_IP}:26257,${M2_IP}:26257,${M3_IP}:26257
+      --locality=region=vn,zone=${NODE_NAME}
+      --cache=512MiB --max-sql-memory=512MiB
+
+  # ---------- Redis: master (M3) va replica (M2, M4) ----------
+  redis_master:
+    image: redis:7
+    profiles: [redis_master]
+    container_name: redis
+    restart: unless-stopped
+    networks:
+      lab:
+        aliases: [redis]
+    ports: ['6379:6379']
+    command: redis-server --appendonly yes --replica-announce-ip ${NODE_IP} --replica-announce-port 6379
+  redis_replica:
+    image: redis:7
+    profiles: [redis_replica]
+    container_name: redis
+    restart: unless-stopped
+    networks:
+      lab:
+        aliases: [redis]
+    ports: ['6379:6379']
+    command: redis-server --appendonly yes --replica-announce-ip ${NODE_IP} --replica-announce-port 6379 --replicaof ${M3_IP} 6379
+
+  # ---------- Sentinel (M2, M3, M4): cau hinh sinh tu dong tu bien moi truong ----------
+  sentinel:
+    image: redis:7
+    profiles: [sentinel]
+    container_name: sentinel
+    restart: unless-stopped
+    ports: ['26379:26379']
+    environment:
+      NODE_IP: ${NODE_IP}
+      MASTER_IP: ${M3_IP}
+    command: >
+      sh -c "printf 'port 26379\nsentinel announce-ip %s\nsentinel announce-port 26379\nsentinel monitor mymaster %s 6379 2\nsentinel down-after-milliseconds mymaster 5000\nsentinel failover-timeout mymaster 10000\nsentinel parallel-syncs mymaster 1\n' $$NODE_IP $$MASTER_IP > /tmp/s.conf && redis-sentinel /tmp/s.conf"
+
+  redis_exporter:
+    image: oliver006/redis_exporter
+    profiles: [exporter]
+    container_name: redis_exporter
+    restart: unless-stopped
+    networks: [lab]
+    ports: ['9121:9121']
+    environment:
+      REDIS_ADDR: redis://redis:6379
+
+  # ---------- Ung dung Web 1 (M1) ----------
+  app:
+    build: ./app
+    profiles: [app]
+    container_name: app
+    restart: unless-stopped
+    ports: ['8000:8000']
+    environment:
+      CRDB_HOSTS: ${M1_IP}:26257,${M2_IP}:26257,${M3_IP}:26257,${M4_IP}:26257,${M5_IP}:26257
+      SENTINELS: ${M2_IP}:26379,${M3_IP}:26379,${M4_IP}:26379
+
+  # ---------- Giam sat (M5) ----------
+  watcher:
+    build: ./app
+    profiles: [monitor]
+    container_name: watcher
+    restart: unless-stopped
+    command: python watcher.py
+    environment:
+      API_URL: http://${M1_IP}:8000/api/cluster
+      SENTINELS: ${M2_IP}:26379,${M3_IP}:26379,${M4_IP}:26379
+  prom_config:
+    image: busybox
+    profiles: [monitor]
+    container_name: prom_config
+    restart: 'no'
+    volumes:
+      - promcfg:/out
+      - ./monitoring/gen.sh:/gen.sh:ro
+    command: sh /gen.sh
+    environment:
+      M1_IP: ${M1_IP}
+      M2_IP: ${M2_IP}
+      M3_IP: ${M3_IP}
+      M4_IP: ${M4_IP}
+      M5_IP: ${M5_IP}
+  prometheus:
+    image: prom/prometheus
+    profiles: [monitor]
+    container_name: prometheus
+    restart: unless-stopped
+    ports: ['9090:9090']
+    volumes: ['promcfg:/etc/prometheus']
+    command: --config.file=/etc/prometheus/prometheus.yml
+    depends_on:
+      prom_config:
+        condition: service_completed_successfully
+  grafana:
+    image: grafana/grafana
+    profiles: [monitor]
+    container_name: grafana
+    restart: unless-stopped
+    ports: ['3000:3000']
+    volumes: ['grafana-data:/var/lib/grafana']
+
+  # ---------- Cong cu thi nghiem: chay duoc tren may bat ky ----------
+  #   docker compose run --rm tools python stale_test.py
+  tools:
+    build: ./app
+    profiles: [tools]
+    command: python --version
+    environment:
+      API_URL: http://${M1_IP}:8000
+      SENTINELS: ${M2_IP}:26379,${M3_IP}:26379,${M4_IP}:26379
+      MASTER_IP: ${M3_IP}
+      REPLICA_IP: ${M2_IP}
+
+networks:
+  lab:
+
+volumes:
+  crdb-data:
+  grafana-data:
+  promcfg:

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ngân hàng phân tán — Console</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="site">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">🏦</div>
+        <div>
+          <h1>Bank Lab</h1>
+          <p>CockroachDB + Redis — quản lý giao dịch</p>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Dieu huong">
+        <a href="index.html" class="active">Truy vấn</a>
+        <a href="accounts.html">Tài khoản</a>
+        <a href="cluster.html">Trạng thái cụm</a>
+      </nav>
+    </header>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Tra cứu số dư</h2>
+        <p class="hint">Lần đầu đọc từ CockroachDB, lần sau (cache bật) từ Redis.</p>
+        <label class="field">
+          <span>Mã tài khoản (UUID)</span>
+          <input type="text" id="id" placeholder="dan id tai khoan hoac bam Lay id mau">
+        </label>
+        <div class="checkbox-row">
+          <input type="checkbox" id="cache" checked>
+          <label for="cache">Dùng cache Redis (cache-aside)</label>
+        </div>
+        <button type="button" class="primary" onclick="getBalance()">Tra so du</button>
+      </section>
+
+      <section class="card">
+        <h2>Chuyển tiền</h2>
+        <p class="hint">Giao dịch ACID trên CRDB; cache tài khoản bị xóa sau chuyển.</p>
+        <label class="field">
+          <span>Từ tài khoản</span>
+          <input type="text" id="src" placeholder="UUID nguon">
+        </label>
+        <label class="field">
+          <span>Đến tài khoản</span>
+          <input type="text" id="dst" placeholder="UUID dich">
+        </label>
+        <label class="field">
+          <span>Số tiền</span>
+          <input type="number" id="amt" value="10" min="0" step="0.01">
+        </label>
+        <button type="button" class="primary" onclick="doTransfer()">Chuyen tien</button>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:20px">
+      <h2>Công cụ thí nghiệm</h2>
+      <p class="hint">Thống kê phân tán, EXPLAIN, lấy ID mẫu từ cụm.</p>
+      <div class="toolbar">
+        <button type="button" class="secondary" onclick="sampleIds()">Lay 3 id mau</button>
+        <button type="button" class="secondary" onclick="apiFetch('/api/stats/branch')">Thong ke chi nhanh</button>
+        <button type="button" class="secondary" onclick="apiFetch('/api/explain?q=' + encodeURIComponent('SELECT branch_id,count(*) FROM accounts GROUP BY branch_id'))">EXPLAIN thong ke</button>
+      </div>
+    </section>
+
+    <div class="output-panel">
+      <h3><span class="status-dot pulse"></span> Kết quả API (JSON)</h3>
+      <pre id="out">Chon thao tac o tren…</pre>
+    </div>
+
+    <footer class="note">Lab CSDL phan tan — CRDB luu du lieu chinh, Redis cache &amp; su kien</footer>
+  </div>
+  <script src="app.js"></script>
+  <script>
+    function getBalance() {
+      var v = document.getElementById('id').value.trim();
+      if (!v) { document.getElementById('out').className = 'error'; document.getElementById('out').textContent = 'Nhap id tai khoan.'; return; }
+      apiFetch('/api/account/' + encodeURIComponent(v) + '?cache=' + document.getElementById('cache').checked);
+    }
+    function doTransfer() {
+      var s = document.getElementById('src').value.trim();
+      var d = document.getElementById('dst').value.trim();
+      var a = document.getElementById('amt').value;
+      if (!s || !d) { document.getElementById('out').className = 'error'; document.getElementById('out').textContent = 'Nhap day du tai khoan nguon/dich.'; return; }
+      apiFetch('/api/transfer?src=' + encodeURIComponent(s) + '&dst=' + encodeURIComponent(d) + '&amount=' + encodeURIComponent(a), { method: 'POST' });
+    }
+    async function sampleIds() {
+      var data = await apiFetch('/api/sample_ids?n=3');
+      fillSampleIds(data);
+    }
+
+    (function () {
+      var id = new URLSearchParams(location.search).get('id');
+      if (id) document.getElementById('id').value = id;
+    })();
+  </script>
+</body>
+</html>

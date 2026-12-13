@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: cockroachdb
+    metrics_path: /_status/vars
+    static_configs:
+      - targets:
+          - crdb1:8080
+          - crdb2:8080
+          - crdb3:8080
+          - crdb4:8080
+          - crdb5:8080
+  - job_name: redis
+    static_configs:
+      - targets:
+          - redis_exporter1:9121
+          - redis_exporter2:9121
+          - redis_exporter3:9121

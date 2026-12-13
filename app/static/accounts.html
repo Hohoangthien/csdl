@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ngân hàng phân tán — Danh sách tài khoản</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="site">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">📋</div>
+        <div>
+          <h1>Danh sách tài khoản</h1>
+          <p>Tìm theo tên khách hàng hoặc mã tài khoản (UUID)</p>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Dieu huong">
+        <a href="index.html">Truy vấn</a>
+        <a href="accounts.html" class="active">Tài khoản</a>
+        <a href="cluster.html">Trạng thái cụm</a>
+      </nav>
+    </header>
+
+    <section class="card">
+      <div class="search-bar">
+        <label class="field">
+          <span>Từ khóa (tên hoặc một phần UUID)</span>
+          <input type="text" id="q" placeholder="VD: KH 12 hoặc 8f3a2b1c-…">
+        </label>
+        <button type="button" class="primary" onclick="search(0)">Tìm kiếm</button>
+        <button type="button" class="secondary" onclick="clearSearch()">Xóa lọc</button>
+        <div class="checkbox-row" style="margin:0;width:100%">
+          <input type="checkbox" id="cache" checked>
+          <label for="cache">Cache Redis (theo từ khóa + trang)</label>
+        </div>
+      </div>
+      <p class="hint" id="meta">Đang tải…</p>
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Khách hàng</th>
+              <th>Mã tài khoản</th>
+              <th>Số dư</th>
+              <th>Chi nhánh</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span id="pageInfo"></span>
+        <div class="btn-row">
+          <button type="button" class="secondary" id="btnPrev" onclick="prevPage()">Trang trước</button>
+          <button type="button" class="secondary" id="btnNext" onclick="nextPage()">Trang sau</button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="note">Tối đa 200 dòng / trang · Sắp xếp theo số dư giảm dần</footer>
+  </div>
+  <script src="app.js"></script>
+  <script>
+    var limit = 50;
+    var offset = 0;
+    var total = 0;
+
+    document.getElementById('q').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') search(0);
+    });
+
+    function clearSearch() {
+      document.getElementById('q').value = '';
+      search(0);
+    }
+
+    async function search(newOffset) {
+      offset = newOffset;
+      var q = document.getElementById('q').value.trim();
+      var url = '/api/accounts?limit=' + limit + '&offset=' + offset + '&cache=' + document.getElementById('cache').checked;
+      if (q) url += '&q=' + encodeURIComponent(q);
+      document.getElementById('meta').textContent = 'Đang tải…';
+      try {
+        var res = await fetch(url);
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        total = data.total;
+        renderTable(data.rows);
+        var src = data.source ? (' · nguồn: ' + data.source) : '';
+        var cs = data.cache_status ? (' · cache: ' + data.cache_status) : '';
+        document.getElementById('meta').textContent =
+          data.ms + ' ms' + src + cs + ' · ' + total.toLocaleString('vi-VN') + ' tài khoản khớp';
+        document.getElementById('pageInfo').textContent =
+          'Hiển thị ' + (total ? offset + 1 : 0) + '–' + Math.min(offset + limit, total) + ' / ' + total;
+        document.getElementById('btnPrev').disabled = offset <= 0;
+        document.getElementById('btnNext').disabled = offset + limit >= total;
+      } catch (err) {
+        document.getElementById('meta').textContent = 'Lỗi: ' + err.message;
+        document.getElementById('tbody').innerHTML = '';
+      }
+    }
+
+    function renderTable(rows) {
+      var tb = document.getElementById('tbody');
+      if (!rows || !rows.length) {
+        tb.innerHTML = '<tr><td colspan="5" style="color:var(--muted);padding:20px">Không có kết quả.</td></tr>';
+        return;
+      }
+      tb.innerHTML = rows.map(function (r) {
+        var bal = Number(r.balance);
+        var balStr = isNaN(bal) ? r.balance : bal.toLocaleString('vi-VN', { minimumFractionDigits: 2 });
+        return (
+          '<tr>' +
+          '<td>' + escapeHtml(r.full_name) + '</td>' +
+          '<td class="mono" title="' + escapeAttr(r.id) + '">' + escapeHtml(r.id) + '</td>' +
+          '<td class="num">' + balStr + '</td>' +
+          '<td>' + r.branch_id + '</td>' +
+          '<td><a class="row-link" href="index.html?id=' + encodeURIComponent(r.id) + '">Mở</a></td>' +
+          '</tr>'
+        );
+      }).join('');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    }
+    function escapeAttr(s) {
+      return escapeHtml(s);
+    }
+
+    function prevPage() {
+      if (offset > 0) search(Math.max(0, offset - limit));
+    }
+    function nextPage() {
+      if (offset + limit < total) search(offset + limit);
+    }
+
+    (function initFromQuery() {
+      var p = new URLSearchParams(location.search);
+      if (p.get('q')) document.getElementById('q').value = p.get('q');
+      search(0);
+    })();
+  </script>
+</body>
+</html>

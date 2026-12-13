@@ -1,0 +1,206 @@
+# Mot may (WSL / Docker Desktop): mo phong DU 5 vai tro M1..M5 — 5 nut CRDB, Redis master+2 replica, 3 Sentinel, app, giam sat.
+# Khong dung cho lab Tailscale that (giu nguyen docker-compose.yml + ips.env).
+name: bank-lab-local5
+
+x-crdb: &crdb
+  image: cockroachdb/cockroach:${CRDB_VERSION:-v24.3.0}
+  networks: [local5]
+  restart: unless-stopped
+
+services:
+  # --- M1: n1 + app (bat sau khi CRDB + Redis san sang) ---
+  crdb1:
+    <<: *crdb
+    hostname: crdb1
+    container_name: crdb1
+    volumes: [crdb1-data:/cockroach/cockroach-data]
+    ports: ['26257:26257', '8080:8080']
+    command: >
+      start --insecure --listen-addr=0.0.0.0:26257 --advertise-addr=crdb1:26257
+      --http-addr=0.0.0.0:8080
+      --join=crdb1:26257,crdb2:26257,crdb3:26257,crdb4:26257,crdb5:26257
+      --locality=region=vn,zone=n1 --cache=256MiB --max-sql-memory=256MiB
+
+  app:
+    build: ./app
+    container_name: app
+    networks: [local5]
+    ports: ['8000:8000']
+    environment:
+      CRDB_HOSTS: crdb1:26257,crdb2:26257,crdb3:26257,crdb4:26257,crdb5:26257
+      SENTINELS: sentinel1:26379,sentinel2:26379,sentinel3:26379
+      # Cache-aside: ket noi thang master (local). Lab 5 may that: bo REDIS_URL, chi dung Sentinel.
+      REDIS_URL: redis://redis1:6379
+    depends_on: [redis1, sentinel1]
+
+  # --- M2: n2 + replica + sentinel ---
+  crdb2:
+    <<: *crdb
+    hostname: crdb2
+    container_name: crdb2
+    volumes: [crdb2-data:/cockroach/cockroach-data]
+    ports: ['8081:8080']
+    command: >
+      start --insecure --listen-addr=0.0.0.0:26257 --advertise-addr=crdb2:26257
+      --http-addr=0.0.0.0:8080
+      --join=crdb1:26257,crdb2:26257,crdb3:26257,crdb4:26257,crdb5:26257
+      --locality=region=vn,zone=n2 --cache=256MiB --max-sql-memory=256MiB
+
+  redis2:
+    image: redis:7
+    hostname: redis2
+    container_name: redis2
+    networks: [local5]
+    ports: ['6380:6379']
+    command: redis-server --appendonly yes --replicaof redis1 6379
+    depends_on: [redis1]
+
+  sentinel1:
+    image: redis:7
+    hostname: sentinel1
+    container_name: sentinel1
+    networks: [local5]
+    ports: ['26379:26379']
+    command: >
+      sh -c "printf 'port 26379\nsentinel monitor mymaster redis1 6379 2\nsentinel down-after-milliseconds mymaster 5000\n' > /tmp/s.conf && exec redis-sentinel /tmp/s.conf"
+    depends_on: [redis1]
+
+  redis_exporter2:
+    image: oliver006/redis_exporter
+    container_name: redis_exporter2
+    networks: [local5]
+    ports: ['9122:9121']
+    environment:
+      REDIS_ADDR: redis://redis2:6379
+    depends_on: [redis2]
+
+  # --- M3: n3 + master + sentinel (BAT DAU TIEN) ---
+  crdb3:
+    <<: *crdb
+    hostname: crdb3
+    container_name: crdb3
+    volumes: [crdb3-data:/cockroach/cockroach-data]
+    ports: ['8082:8080']
+    command: >
+      start --insecure --listen-addr=0.0.0.0:26257 --advertise-addr=crdb3:26257
+      --http-addr=0.0.0.0:8080
+      --join=crdb1:26257,crdb2:26257,crdb3:26257,crdb4:26257,crdb5:26257
+      --locality=region=vn,zone=n3 --cache=256MiB --max-sql-memory=256MiB
+
+  redis1:
+    image: redis:7
+    hostname: redis1
+    container_name: redis1
+    networks: [local5]
+    ports: ['6379:6379']
+    command: redis-server --appendonly yes
+
+  sentinel2:
+    image: redis:7
+    hostname: sentinel2
+    container_name: sentinel2
+    networks: [local5]
+    ports: ['26380:26379']
+    command: >
+      sh -c "printf 'port 26379\nsentinel monitor mymaster redis1 6379 2\nsentinel down-after-milliseconds mymaster 5000\n' > /tmp/s.conf && exec redis-sentinel /tmp/s.conf"
+    depends_on: [redis1]
+
+  redis_exporter1:
+    image: oliver006/redis_exporter
+    container_name: redis_exporter1
+    networks: [local5]
+    ports: ['9121:9121']
+    environment:
+      REDIS_ADDR: redis://redis1:6379
+    depends_on: [redis1]
+
+  # --- M4: n4 + replica + sentinel ---
+  crdb4:
+    <<: *crdb
+    hostname: crdb4
+    container_name: crdb4
+    volumes: [crdb4-data:/cockroach/cockroach-data]
+    ports: ['8083:8080']
+    command: >
+      start --insecure --listen-addr=0.0.0.0:26257 --advertise-addr=crdb4:26257
+      --http-addr=0.0.0.0:8080
+      --join=crdb1:26257,crdb2:26257,crdb3:26257,crdb4:26257,crdb5:26257
+      --locality=region=vn,zone=n4 --cache=256MiB --max-sql-memory=256MiB
+
+  redis3:
+    image: redis:7
+    hostname: redis3
+    container_name: redis3
+    networks: [local5]
+    ports: ['6381:6379']
+    command: redis-server --appendonly yes --replicaof redis1 6379
+    depends_on: [redis1]
+
+  sentinel3:
+    image: redis:7
+    hostname: sentinel3
+    container_name: sentinel3
+    networks: [local5]
+    ports: ['26381:26379']
+    command: >
+      sh -c "printf 'port 26379\nsentinel monitor mymaster redis1 6379 2\nsentinel down-after-milliseconds mymaster 5000\n' > /tmp/s.conf && exec redis-sentinel /tmp/s.conf"
+    depends_on: [redis1]
+
+  redis_exporter3:
+    image: oliver006/redis_exporter
+    container_name: redis_exporter3
+    networks: [local5]
+    ports: ['9123:9121']
+    environment:
+      REDIS_ADDR: redis://redis3:6379
+    depends_on: [redis3]
+
+  # --- M5: n5 + monitor ---
+  crdb5:
+    <<: *crdb
+    hostname: crdb5
+    container_name: crdb5
+    volumes: [crdb5-data:/cockroach/cockroach-data]
+    ports: ['8084:8080']
+    command: >
+      start --insecure --listen-addr=0.0.0.0:26257 --advertise-addr=crdb5:26257
+      --http-addr=0.0.0.0:8080
+      --join=crdb1:26257,crdb2:26257,crdb3:26257,crdb4:26257,crdb5:26257
+      --locality=region=vn,zone=n5 --cache=256MiB --max-sql-memory=256MiB
+
+  prometheus:
+    image: prom/prometheus
+    container_name: prometheus
+    networks: [local5]
+    ports: ['9090:9090']
+    volumes:
+      - ./monitoring/prometheus.local5.yml:/etc/prometheus/prometheus.yml:ro
+    command: --config.file=/etc/prometheus/prometheus.yml
+
+  grafana:
+    image: grafana/grafana
+    container_name: grafana
+    networks: [local5]
+    ports: ['3000:3000']
+    volumes: [grafana-data:/var/lib/grafana]
+
+  watcher:
+    build: ./app
+    container_name: watcher
+    networks: [local5]
+    command: python watcher.py
+    environment:
+      API_URL: http://app:8000/api/cluster
+      SENTINELS: sentinel1:26379,sentinel2:26379,sentinel3:26379
+    depends_on: [app]
+
+networks:
+  local5:
+
+volumes:
+  crdb1-data:
+  crdb2-data:
+  crdb3-data:
+  crdb4-data:
+  crdb5-data:
+  grafana-data:

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ngân hàng phân tán — Cụm</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="site">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">📡</div>
+        <div>
+          <h1>Trạng thái cụm</h1>
+          <p>Cập nhật mỗi 2 giây</p>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Dieu huong">
+        <a href="index.html">Truy vấn</a>
+        <a href="accounts.html">Tài khoản</a>
+        <a href="cluster.html" class="active">Trạng thái cụm</a>
+      </nav>
+    </header>
+
+    <section class="card">
+      <h2>CockroachDB</h2>
+      <p class="hint">Gossip nodes — live, ranges và leases.</p>
+      <div id="n" class="nodes-grid">
+        <p style="color:var(--muted);margin:0">Dang tai…</p>
+      </div>
+    </section>
+
+    <div class="grid-2" style="margin-top:20px">
+      <section class="card">
+        <h2>Redis (Sentinel)</h2>
+        <p class="hint">Master và replica qua Sentinel <code>mymaster</code>.</p>
+        <div id="r" class="redis-box">—</div>
+      </section>
+      <section class="card">
+        <h2>Sự kiện thời gian thực</h2>
+        <p class="hint">Stream <code>events</code> từ watcher (Redis).</p>
+        <div id="e" class="events-list"></div>
+      </section>
+    </div>
+
+    <footer class="note">DB Console CRDB: cổng 8080 trên node đầu (WSL: xem README-WSL3)</footer>
+  </div>
+  <script src="app.js"></script>
+  <script>
+    function renderNodes(cockroach) {
+      var el = document.getElementById('n');
+      if (!cockroach || !cockroach.length) {
+        el.innerHTML = '<p style="color:var(--muted);margin:0">Khong co du lieu node.</p>';
+        return;
+      }
+      el.innerHTML = cockroach.map(function (x) {
+        var live = x[2];
+        return (
+          '<article class="node-card ' + (live ? 'live' : 'down') + '">' +
+          '<div class="nid">Node ' + x[0] + ' <span class="badge ' + (live ? 'ok' : 'down') + '">' + (live ? 'Live' : 'Down') + '</span></div>' +
+          '<div class="addr">' + x[1] + '</div>' +
+          '<div class="meta">Ranges: <strong>' + x[3] + '</strong> · Leases: <strong>' + x[4] + '</strong></div>' +
+          '</article>'
+        );
+      }).join('');
+    }
+
+    function renderRedis(redis) {
+      var el = document.getElementById('r');
+      if (!redis) { el.textContent = 'Khong co du lieu Redis.'; return; }
+      el.innerHTML =
+        '<div><strong>Master</strong><br>' + (redis.master || '—') + '</div>' +
+        '<div style="margin-top:12px"><strong>Replicas</strong><br>' +
+        (redis.replicas && redis.replicas.length
+          ? redis.replicas.map(function (r) { return JSON.stringify(r); }).join('<br>')
+          : '—') + '</div>';
+    }
+
+    function renderEvents(ev) {
+      var el = document.getElementById('e');
+      if (!ev || !ev.length) {
+        el.innerHTML = '<p style="color:var(--muted);margin:0;font-size:0.85rem">Chua co su kien (can watcher tren may monitor).</p>';
+        return;
+      }
+      el.innerHTML = ev.map(function (x) {
+        var id = x[0];
+        var fields = x[1] || {};
+        var type = fields.type || fields.kind || '?';
+        var detail = fields.detail || JSON.stringify(fields);
+        return (
+          '<div class="event-item">' +
+          '<div class="ev-time">' + id + '</div>' +
+          '<div><span class="ev-type">' + type + '</span> — ' + detail + '</div>' +
+          '</div>'
+        );
+      }).join('');
+    }
+
+    async function tick() {
+      try {
+        var c = await (await fetch('/api/cluster')).json();
+        renderNodes(c.cockroach);
+        renderRedis(c.redis);
+        var ev = await (await fetch('/api/events')).json();
+        renderEvents(ev);
+      } catch (err) {
+        document.getElementById('n').innerHTML =
+          '<p style="color:var(--danger);margin:0">Khong goi duoc API: ' + err.message + '</p>';
+      }
+    }
+    tick();
+    setInterval(tick, 2000);
+  </script>
+</body>
+</html>
