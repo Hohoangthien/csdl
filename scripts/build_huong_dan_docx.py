@@ -27,7 +27,7 @@ def main():
     ).alignment = WD_ALIGN_PARAGRAPH.CENTER
     doc.add_paragraph("Cơ sở dữ liệu nâng cao – CTH574T").alignment = WD_ALIGN_PARAGRAPH.CENTER
     doc.add_paragraph(
-        "Phiên bản tài liệu: 2.0 – Khớp docker-compose.yml + m1.env … m5.env + ips.env"
+        "Phiên bản tài liệu: 2.1 – Khớp docker-compose.yml + bảng lệnh từng máy (M1–M5)"
     ).alignment = WD_ALIGN_PARAGRAPH.CENTER
     doc.add_paragraph(
         "Nhóm: [số nhóm] – Ngày: [dd/mm/yyyy]\n"
@@ -122,6 +122,116 @@ def main():
         "ping / Test-NetConnection tới IP các máy (sau khi crdb up: cổng 26257)",
     ]:
         doc.add_paragraph(line, style="List Bullet")
+
+    doc.add_heading("2.3. Bảng lệnh kết nối từng máy (copy theo đúng node)", level=2)
+    doc.add_paragraph(
+        "Cả nhóm dùng chung một thư mục bank-lab-5nodes và một ips.env (IP Tailscale). "
+        "Mỗi máy chỉ khác bước merge-env và lệnh docker compose up. "
+        "CockroachDB các nút tự join qua --join=M1_IP,M2_IP,M3_IP (trong docker-compose.yml). "
+        "Redis replica trên M2/M4 trỏ master tới M3_IP. App trên M1 đọc CRDB_HOSTS (5 IP) và SENTINELS (M2,M3,M4)."
+    )
+    doc.add_paragraph("Thứ tự bật lần đầu (quan trọng): M3 → M2 và M4 (song song) → M1 → M5 → M2 init+seed → M1 restart app.")
+
+    tbl = doc.add_table(rows=6, cols=5)
+    h2 = ["Máy", "Vai trò", "Lệnh ghép .env", "Lệnh START (PowerShell, trong thư mục lab)", "Kiểm tra kết nối"]
+    for i, h in enumerate(h2):
+        tbl.rows[0].cells[i].text = h
+    rows_cmds = [
+        (
+            "M3",
+            "C – Redis master",
+            ".\\merge-env.ps1 -Machine 3",
+            "docker compose up -d --build crdb redis_master sentinel redis_exporter",
+            "docker compose ps\n"
+            "docker compose exec redis_master redis-cli ping\n"
+            "docker compose exec crdb ./cockroach node status --insecure  (sau khi đủ 5 máy)",
+        ),
+        (
+            "M2",
+            "B – CRDB + replica",
+            ".\\merge-env.ps1 -Machine 2",
+            "docker compose up -d --build crdb redis_replica sentinel redis_exporter",
+            "docker compose exec redis_replica redis-cli info replication\n"
+            "(master_link_status:up, master_host M3_IP)\n"
+            "CHỈ M2 SAU KHI 5 NÚT CRDB UP:\n"
+            "docker compose exec crdb ./cockroach init --insecure\n"
+            "Get-Content seed.sql | docker compose exec -T crdb ./cockroach sql --insecure",
+        ),
+        (
+            "M4",
+            "D – replica",
+            ".\\merge-env.ps1 -Machine 4",
+            "docker compose up -d --build crdb redis_replica sentinel redis_exporter",
+            "Giống M2 (info replication, master_link_status:up)",
+        ),
+        (
+            "M1",
+            "A – App",
+            ".\\merge-env.ps1 -Machine 1",
+            "docker compose up -d --build crdb app",
+            "curl http://localhost:8000/api/cluster\n"
+            "Sau seed trên M2: docker compose restart app\n"
+            "Test-NetConnection <M2_IP> -Port 26257 (từ M1, container hoặc máy)",
+        ),
+        (
+            "M5",
+            "E – Monitor",
+            ".\\merge-env.ps1 -Machine 5",
+            "docker compose up -d --build crdb prom_config prometheus grafana watcher",
+            "docker compose logs --tail=20 prom_config\n"
+            "http://localhost:9090/targets",
+        ),
+    ]
+    for r, data in enumerate(rows_cmds, 1):
+        for c, val in enumerate(data):
+            tbl.rows[r].cells[c].text = val
+
+    doc.add_heading("2.4. Khối lệnh đầy đủ — dán vào từng máy", level=2)
+    doc.add_paragraph("Trên MỌI máy (đổi số merge-env và lệnh up cho đúng node):")
+    add_code(
+        doc,
+        "cd C:\\bank-lab\n"
+        "# 1) Ghép cấu hình (thay 3 bằng 1,2,4,5 tùy máy)\n"
+        ".\\merge-env.ps1 -Machine 3\n"
+        "# 2) Xác nhận IP quảng bá đúng Tailscale máy này\n"
+        "docker compose config | Select-String advertise-addr\n"
+        "# 3) Bật container của vai trò (xem bảng 2.3)\n"
+        "docker compose up -d --build crdb redis_master sentinel redis_exporter\n"
+        "# 4) Trạng thái local\n"
+        "docker compose ps",
+    )
+    doc.add_paragraph("Máy M3 (bật đầu tiên) — thay dòng up bằng:")
+    add_code(doc, "docker compose up -d --build crdb redis_master sentinel redis_exporter")
+    doc.add_paragraph("Máy M2:")
+    add_code(doc, "docker compose up -d --build crdb redis_replica sentinel redis_exporter")
+    doc.add_paragraph("Máy M4:")
+    add_code(doc, "docker compose up -d --build crdb redis_replica sentinel redis_exporter")
+    doc.add_paragraph("Máy M1:")
+    add_code(doc, "docker compose up -d --build crdb app")
+    doc.add_paragraph("Máy M5:")
+    add_code(doc, "docker compose up -d --build crdb prom_config prometheus grafana watcher")
+
+    doc.add_paragraph("Sau khi cả 5 máy đều có container crdb đang running — CHỈ trên máy M2:")
+    add_code(
+        doc,
+        "docker compose exec crdb ./cockroach init --insecure\n"
+        "docker compose exec crdb ./cockroach node status --insecure\n"
+        "Get-Content seed.sql | docker compose exec -T crdb ./cockroach sql --insecure",
+    )
+    doc.add_paragraph("Trên máy M1 (sau seed):")
+    add_code(doc, "docker compose restart app")
+
+    doc.add_paragraph("Kiểm tra kết nối chéo (chạy trên máy bất kỳ đã có .env, ví dụ M1):")
+    add_code(
+        doc,
+        "# Ping Tailscale\n"
+        "Test-NetConnection <M3_IP> -Port 6379\n"
+        "Test-NetConnection <M2_IP> -Port 26257\n"
+        "# Sentinel (trên M2/M3/M4)\n"
+        "docker compose exec sentinel redis-cli -p 26379 sentinel master mymaster\n"
+        "# Cụm CRDB\n"
+        "docker compose exec crdb ./cockroach node status --insecure",
+    )
 
     doc.add_heading("Phần 3. Vai trò A – Ứng dụng (M1)", level=1)
     doc.add_paragraph("Người giữ M1. Phụ thuộc: M2 đã init + seed; M3 Redis master + Sentinel; M2/M4 Sentinel.")

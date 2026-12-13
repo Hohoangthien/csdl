@@ -2,7 +2,10 @@
 
 Một thư mục, một `docker-compose.yml` dùng cho cả 5 máy. Máy nào chạy gì do tệp vai trò (`m1.env` … `m5.env`) quyết định, không phải sửa compose.
 
-**Hướng dẫn cài 5 máy (Word):** [docs/Huong_dan_cai_dat_5_may.docx](docs/Huong_dan_cai_dat_5_may.docx) — đủ lệnh `merge-env`, `docker compose up` theo M1–M5, `init`, `seed.sql`, tích hợp. Tạo lại: `python scripts/build_huong_dan_docx.py`.
+**Hướng dẫn cài 5 máy:**  
+- Bảng lệnh từng máy (Markdown): **[docs/LENH_TUNG_MAY.md](docs/LENH_TUNG_MAY.md)**  
+- Word đầy đủ: [docs/Huong_dan_cai_dat_5_may.docx](docs/Huong_dan_cai_dat_5_may.docx) (mục **2.3–2.4** = lệnh kết nối M1–M5)  
+- Tạo lại Word: `python scripts/build_huong_dan_docx.py`
 **Bộ này chưa được chạy thử trên 5 máy thật.** Bản một máy (`bank-lab-single`) đã chạy tốt và là nền của bộ này.
 
 | Máy | Tệp vai trò | Chạy gì |
