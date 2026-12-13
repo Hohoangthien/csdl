@@ -1,19 +1,21 @@
 :root {
-  --bg: #0f1419;
-  --surface: #1a2332;
-  --surface-2: #243044;
-  --border: #2d3a4f;
-  --text: #e8edf4;
-  --muted: #8b9cb3;
-  --accent: #3d9cf5;
-  --accent-dim: #2563a8;
-  --success: #34d399;
-  --success-bg: rgba(52, 211, 153, 0.12);
-  --danger: #f87171;
-  --danger-bg: rgba(248, 113, 113, 0.12);
-  --warning: #fbbf24;
-  --radius: 12px;
-  --shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  --bg: #f3f6fb;
+  --surface: #ffffff;
+  --surface-2: #eef3fb;
+  --border: #e1e8f2;
+  --text: #0f1b2d;
+  --muted: #64748b;
+  --accent: #1d6cf2;
+  --accent-dim: #1456c8;
+  --accent-soft: rgba(29, 108, 242, 0.1);
+  --success: #0a8f63;
+  --success-bg: rgba(16, 185, 129, 0.12);
+  --danger: #d6293e;
+  --danger-bg: rgba(214, 41, 62, 0.09);
+  --warning: #b86e00;
+  --warning-bg: rgba(245, 158, 11, 0.14);
+  --radius: 14px;
+  --shadow: 0 1px 2px rgba(15, 27, 45, 0.04), 0 8px 28px rgba(30, 64, 120, 0.08);
   --font: "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: Consolas, "Cascadia Code", monospace;
 }
@@ -28,8 +30,9 @@ body {
   font-family: var(--font);
   background: var(--bg);
   background-image:
-    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(61, 156, 245, 0.15), transparent),
-    radial-gradient(ellipse 60% 40% at 100% 100%, rgba(52, 211, 153, 0.06), transparent);
+    radial-gradient(ellipse 80% 45% at 50% -15%, rgba(29, 108, 242, 0.13), transparent),
+    radial-gradient(ellipse 60% 40% at 100% 100%, rgba(16, 185, 129, 0.07), transparent);
+  background-attachment: fixed;
   color: var(--text);
   line-height: 1.5;
 }
@@ -66,6 +69,7 @@ header.site {
   height: 44px;
   border-radius: 10px;
   background: linear-gradient(135deg, var(--accent), #6366f1);
+  box-shadow: 0 6px 16px rgba(61, 90, 245, 0.28);
   display: grid;
   place-items: center;
   font-size: 1.25rem;
@@ -89,8 +93,9 @@ nav.tabs {
   gap: 6px;
   background: var(--surface);
   padding: 4px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--border);
+  box-shadow: var(--shadow);
 }
 
 nav.tabs a {
@@ -105,11 +110,13 @@ nav.tabs a {
 
 nav.tabs a:hover {
   color: var(--text);
+  background: var(--surface-2);
 }
 
 nav.tabs a.active {
-  background: var(--surface-2);
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .grid-2 {
@@ -171,7 +178,7 @@ input[type="number"] {
 input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(61, 156, 245, 0.2);
+  box-shadow: 0 0 0 3px rgba(29, 108, 242, 0.18);
 }
 
 .checkbox-row {
@@ -212,8 +219,9 @@ button:active {
 }
 
 button.primary {
-  background: linear-gradient(180deg, var(--accent), var(--accent-dim));
+  background: linear-gradient(180deg, #3584f6, var(--accent-dim));
   color: #fff;
+  box-shadow: 0 4px 12px rgba(29, 108, 242, 0.28);
 }
 
 button.primary:hover {
@@ -227,7 +235,7 @@ button.secondary {
 }
 
 button.secondary:hover {
-  background: #2a3850;
+  background: #e2eaf7;
 }
 
 .toolbar {
@@ -254,13 +262,13 @@ button.secondary:hover {
   min-height: 120px;
   max-height: 420px;
   overflow: auto;
-  background: #0a0e14;
+  background: #f6f9fe;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   font-family: var(--mono);
   font-size: 0.78rem;
   line-height: 1.45;
-  color: #a8d4a8;
+  color: #1e3a5f;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -306,14 +314,26 @@ button.secondary:hover {
   background: var(--bg);
 }
 
+.node-card {
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 27, 45, 0.04);
+}
+
 .node-card.live {
-  border-color: rgba(52, 211, 153, 0.35);
-  background: var(--success-bg);
+  border-color: rgba(16, 185, 129, 0.4);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.1), rgba(16, 185, 129, 0.03));
 }
 
 .node-card.down {
-  border-color: rgba(248, 113, 113, 0.35);
-  background: var(--danger-bg);
+  border-color: rgba(214, 41, 62, 0.35);
+  background: linear-gradient(180deg, rgba(214, 41, 62, 0.09), rgba(214, 41, 62, 0.02));
+}
+
+.node-card .why {
+  margin-top: 8px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--danger);
 }
 
 .node-card .nid {
@@ -595,7 +615,7 @@ table.perf-table tbody tr.fail td {
 }
 
 table.perf-table tbody tr:hover td {
-  background: rgba(61, 156, 245, 0.06);
+  background: rgba(29, 108, 242, 0.05);
 }
 
 .tx-stats {
@@ -672,7 +692,7 @@ table.data td {
 }
 
 table.data th {
-  background: var(--bg);
+  background: var(--surface-2);
   color: var(--muted);
   font-weight: 600;
   font-size: 0.75rem;
@@ -681,7 +701,7 @@ table.data th {
 }
 
 table.data tr:hover td {
-  background: rgba(61, 156, 245, 0.06);
+  background: rgba(29, 108, 242, 0.05);
 }
 
 table.data td.mono {

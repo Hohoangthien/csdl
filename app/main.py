@@ -1,4 +1,5 @@
-import os, re, time, json
+import os, re, time, json, socket
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 import psycopg
 import redis as redis_lib
@@ -428,12 +429,93 @@ def sample_ids(n: int = 5000):
     return {'ids': [r[0] for r in rows], 'source': 'cockroachdb', 'ms': ms(t0)}
 
 
+def _split_addr(addr):
+    host, _, port = str(addr).rpartition(':')
+    try:
+        return host, int(port)
+    except ValueError:
+        return str(addr), 26257
+
+
+def _probe(addr, timeout=0.8):
+    """Thu ket noi TCP toi nut; tra ve (song, ms)."""
+    host, port = _split_addr(addr)
+    t0 = time.perf_counter()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True, ms(t0)
+    except OSError:
+        return False, None
+
+
+# Nut ghi trang thai (kv_node_status) moi ~10s; qua nguong nay coi nhu da ngung hoat dong
+NODE_STALE_SECS = 30
+
+
+def _cockroach_nodes():
+    """Danh sach nut CRDB kem trang thai THUC TE.
+
+    gossip_nodes.is_live khong dang tin de ket luan nut da chet (gossip giu thong tin cu
+    rat lau), nen ket hop 3 nguon:
+      1. gossip_nodes    - danh sach nut + ranges/leases + co is_live
+      2. kv_node_status  - thoi diem nut cap nhat trang thai lan cuoi (phat hien nut ngung)
+      3. thu ket noi TCP - nut co thuc su tra loi tu may chu web hay khong
+    Nut nam trong CRDB_HOSTS nhung khong con trong cum van duoc liet ke (Down).
+    """
+    known = {}  # node_id -> {address, gossip_live, ranges, leases, age}
+    try:
+        with pool.connection() as conn:
+            for nid, addr, live, ranges, leases in conn.execute(
+                    'SELECT node_id, address, is_live, ranges, leases FROM crdb_internal.gossip_nodes'):
+                known[nid] = {'address': addr, 'gossip_live': bool(live),
+                              'ranges': ranges, 'leases': leases, 'age': None}
+    except Exception:
+        pass  # khong truy van duoc cum: chi con thu TCP toi cac nut trong CRDB_HOSTS
+    try:
+        with pool.connection() as conn:
+            for nid, addr, age in conn.execute(
+                    'SELECT node_id, address, extract(epoch FROM (now() - updated_at))::FLOAT '
+                    'FROM crdb_internal.kv_node_status'):
+                n = known.setdefault(nid, {'address': addr, 'gossip_live': False,
+                                           'ranges': None, 'leases': None, 'age': None})
+                n['age'] = age
+    except Exception:
+        pass  # phien ban CRDB khong co cot nay: van con TCP + gossip
+
+    entries = [dict(v, node_id=nid) for nid, v in sorted(known.items())]
+    # nut khai bao trong CRDB_HOSTS nhung khong thay trong cum
+    known_hosts = {_split_addr(e['address'])[0] for e in entries}
+    for h in CRDB_HOSTS.split(','):
+        h = h.strip()
+        if h and _split_addr(h)[0] not in known_hosts:
+            entries.append({'node_id': None, 'address': h, 'gossip_live': False,
+                            'ranges': None, 'leases': None, 'age': None})
+
+    with ThreadPoolExecutor(max_workers=max(1, len(entries))) as ex:
+        probes = list(ex.map(lambda e: _probe(e['address']), entries))
+
+    rows = []
+    for e, (reachable, probe_ms) in zip(entries, probes):
+        if not reachable:
+            reason = 'unreachable'
+        elif e['age'] is not None and e['age'] > NODE_STALE_SECS:
+            reason = 'stale'
+        elif not e['gossip_live']:
+            reason = 'gossip_down'
+        else:
+            reason = 'ok'
+        live = reason == 'ok'
+        # [node_id, address, is_live, ranges, leases, reason, probe_ms]
+        rows.append([e['node_id'], e['address'], live,
+                     e['ranges'] if live else None,
+                     e['leases'] if live else None,
+                     reason, probe_ms])
+    return rows
+
+
 @app.get('/api/cluster')
 def cluster():
-    with pool.connection() as conn:
-        nodes = conn.execute(
-            'SELECT node_id, address, is_live, ranges, leases FROM crdb_internal.gossip_nodes ORDER BY node_id'
-        ).fetchall()
+    nodes = _cockroach_nodes()
     redis_info = {'master': None, 'replicas': []}
     if sent:
         try:

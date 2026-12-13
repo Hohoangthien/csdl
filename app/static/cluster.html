@@ -26,7 +26,7 @@
 
     <section class="card">
       <h2>CockroachDB</h2>
-      <p class="hint">Gossip nodes — live, ranges và leases.</p>
+      <p class="hint">Trạng thái thực tế từng node: gossip + trạng thái cập nhật gần nhất + kiểm tra kết nối TCP.</p>
       <div id="n" class="nodes-grid">
         <p style="color:var(--muted);margin:0">Dang tai…</p>
       </div>
@@ -49,6 +49,12 @@
   </div>
   <script src="app.js"></script>
   <script>
+    var REASONS = {
+      unreachable: 'Không kết nối được tới node (máy tắt hoặc container dừng)',
+      stale: 'Node ngừng cập nhật trạng thái',
+      gossip_down: 'Cụm đánh dấu node không còn hoạt động'
+    };
+
     function renderNodes(cockroach) {
       var el = document.getElementById('n');
       if (!cockroach || !cockroach.length) {
@@ -59,9 +65,12 @@
         var live = x[2];
         return (
           '<article class="node-card ' + (live ? 'live' : 'down') + '">' +
-          '<div class="nid">Node ' + x[0] + ' <span class="badge ' + (live ? 'ok' : 'down') + '">' + (live ? 'Live' : 'Down') + '</span></div>' +
+          '<div class="nid">' + (x[0] != null ? 'Node ' + x[0] : 'Node ?') + ' <span class="badge ' + (live ? 'ok' : 'down') + '">' + (live ? 'Live' : 'Down') + '</span></div>' +
           '<div class="addr">' + x[1] + '</div>' +
-          '<div class="meta">Ranges: <strong>' + x[3] + '</strong> · Leases: <strong>' + x[4] + '</strong></div>' +
+          (live
+            ? '<div class="meta">Ranges: <strong>' + x[3] + '</strong> · Leases: <strong>' + x[4] + '</strong>' +
+              (x[6] != null ? ' · ' + x[6] + ' ms' : '') + '</div>'
+            : '<div class="why">' + (REASONS[x[5]] || 'Node không phản hồi') + '</div>') +
           '</article>'
         );
       }).join('');
