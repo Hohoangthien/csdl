@@ -448,7 +448,105 @@ Xem container đang chiếm cổng: `docker ps --format 'table {{.Names}}\t{{.Po
 
 ---
 
-## 13. Bảng checklist nhóm
+## 13. Kiểm tra status từng role đã start chưa
+
+### Trên **máy hiện tại** (container local)
+
+**WSL:**
+
+```bash
+cd "$REPO"
+./scripts/merge-env.sh N    # da chay truoc
+chmod +x scripts/check-status.sh
+./scripts/check-status.sh local
+```
+
+**Windows (PowerShell / CMD, không WSL):**
+
+```powershell
+cd D:\bank-lab-5nodes
+.\merge-env.ps1 -Machine N
+.\scripts\check-status.ps1 -Mode local
+```
+
+```cmd
+merge-env.cmd 2
+scripts\check-status.cmd local
+```
+
+Hoặc nhanh: `docker compose ps`
+
+### Cả **5 máy** qua Tailscale (cổng TCP + app M1)
+
+Đọc `ips.env`, ping cổng **26257 / 6379 / 8000 / 9090…** từ một máy bất kỳ trong nhóm (Tailscale bật):
+
+```bash
+./scripts/check-status.sh cluster
+```
+
+```powershell
+.\scripts\check-status.ps1 -Mode cluster
+```
+
+```cmd
+scripts\check-status.cmd cluster
+```
+
+**Cả hai:** `./scripts/check-status.sh all` hoặc `check-status.cmd` (mặc định `all`).
+
+### CRDB đủ 5 nút (trên máy có `crdb` đã join cluster)
+
+```bash
+docker compose exec crdb ./cockroach node status --insecure
+```
+
+Kỳ vọng: 5 node `is_live=true` (sau `init`).
+
+---
+
+## 14. CRDB: `already been initialized` nhưng `node status` / `seed` timeout
+
+| Thông báo | Ý nghĩa |
+|-----------|---------|
+| `cluster has already been initialized` | **Bình thường** — không chạy `init` lại. |
+| `cannot dial server` / timeout | Nút CRDB trên máy đó **chưa vào cluster** (log: *unable to contact the other nodes*). |
+
+**Nguyên nhân thường gặp:** Tailscale/firewall chặn **26257** giữa các máy (đặc biệt **M2 MSI**). Container `Up` nhưng gossip/SQL không ổn.
+
+**Trên từng máy (M1–M5)** — PowerShell Admin:
+
+```powershell
+New-NetFirewallRule -DisplayName "BankLab CRDB" -Direction Inbound -Protocol TCP -LocalPort 26257,8080 -Action Allow -Profile Any
+```
+
+**Trên M2 (WSL)** — thử ra ngoài:
+
+```bash
+nc -zv 100.69.9.103 26257    # M1
+nc -zv 100.80.151.97 26257   # M3
+```
+
+Phải **succeeded**. Sau đó:
+
+```bash
+docker compose restart crdb
+sleep 15
+docker compose exec crdb ./cockroach node status --insecure
+```
+
+**Nạp `seed.sql`:** chạy trên máy mà `node status` **đã OK** (thường **M1** hoặc **M3** sau khi mở firewall cả nhóm):
+
+```bash
+cd "$REPO"
+./scripts/merge-env.sh 1   # hoac 3
+docker compose exec -T crdb ./cockroach sql --insecure < seed.sql
+```
+
+Sau seed: M1 `restart app`, M3 `redis-cli FLUSHDB`. Cập nhật `docker-compose.yml` mới (`--join` đủ 5 IP) → mỗi máy `merge-env` + `docker compose up -d --force-recreate crdb`.
+
+---
+
+## 15. Bảng checklist nhóm
 
 | Bước | Máy | Xong khi |
 |------|-----|----------|

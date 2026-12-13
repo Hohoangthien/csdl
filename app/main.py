@@ -186,7 +186,7 @@ def transfer(src: str, dst: str, amount: Decimal):
         try:
             rw.delete('acc:' + src, 'acc:' + dst)
             _invalidate_accounts_list_cache()
-            _invalidate_tx_stats_cache()
+            _bump_tx_stats_cache(amount)
             rw.incr('stats:transfers')
         except Exception:
             pass
@@ -299,6 +299,64 @@ JOIN accounts at ON at.id = t.to_account
 JOIN customers ct ON ct.id = at.customer_id
 '''
 
+_TX_SELECT = (
+    'SELECT t.id::STRING, t.amount::STRING, t.created_at, '
+    'af.id::STRING, cf.full_name, at.id::STRING, ct.full_name '
+)
+
+
+def _tx_rows(conn, where: str, args: list, limit: int, offset: int):
+    """Lấy một trang GD: với bảng 2M dòng, ưu tiên quét index created_at rồi mới JOIN tên."""
+    if not where:
+        sql = (
+            'WITH page AS ('
+            ' SELECT id, amount, created_at, from_account, to_account'
+            ' FROM transactions'
+            ' ORDER BY created_at DESC'
+            ' LIMIT %s OFFSET %s'
+            ') '
+            + _TX_SELECT
+            + 'FROM page t'
+            + '''
+ JOIN accounts af ON af.id = t.from_account
+ JOIN customers cf ON cf.id = af.customer_id
+ JOIN accounts at ON at.id = t.to_account
+ JOIN customers ct ON ct.id = at.customer_id
+ ORDER BY t.created_at DESC'''
+        )
+        return conn.execute(sql, (limit, offset)).fetchall()
+
+    sql = _TX_SELECT + _TX_FROM + where + ' ORDER BY t.created_at DESC LIMIT %s OFFSET %s'
+    return conn.execute(sql, tuple(args) + (limit, offset)).fetchall()
+
+
+def _tx_total_cached():
+    if rw is None:
+        return None
+    try:
+        hit = rw.get('tx:stats')
+        if hit:
+            return json.loads(hit).get('total')
+    except Exception:
+        pass
+    return None
+
+
+def _bump_tx_stats_cache(amount: Decimal):
+    if rw is None:
+        return
+    try:
+        hit = rw.get('tx:stats')
+        if not hit:
+            return
+        data = json.loads(hit)
+        data['total'] = int(data.get('total', 0)) + 1
+        cur = Decimal(str(data.get('sum_amount', 0)))
+        data['sum_amount'] = str(cur + amount)
+        rw.set('tx:stats', json.dumps(data), ex=600)
+    except Exception:
+        rw.delete('tx:stats')
+
 
 @app.get('/api/transactions/stats')
 def transactions_stats():
@@ -329,7 +387,7 @@ def transactions_stats():
     }
     if rw is not None:
         try:
-            rw.set('tx:stats', json.dumps({'total': total, 'sum_amount': sum_amt}), ex=120)
+            rw.set('tx:stats', json.dumps({'total': total, 'sum_amount': sum_amt}), ex=600)
         except Exception:
             pass
     return payload
@@ -341,31 +399,23 @@ def list_transactions(q: str = '', account_id: str = '', limit: int = 50, offset
     limit = min(max(1, limit), 200)
     offset = max(0, offset)
     term = q.strip()
-    where, args = _transactions_where(term, account_id)
-    base = (
-        'SELECT t.id::STRING, t.amount::STRING, t.created_at, '
-        'af.id::STRING, cf.full_name, at.id::STRING, ct.full_name '
-        + _TX_FROM + where
-        + ' ORDER BY t.created_at DESC LIMIT %s OFFSET %s'
-    )
+    aid = account_id.strip()
+    where, args = _transactions_where(term, aid)
+    filtered = bool(term or aid)
+    fetch_n = limit + 1 if filtered else limit
     try:
         with pool.connection() as conn:
             conn.execute('SET statement_timeout = 30000')
-            rows = conn.execute(base, tuple(args) + (limit, offset)).fetchall()
-            if term or account_id.strip():
-                total = conn.execute(
-                    'SELECT count(*) ' + _TX_FROM + where, tuple(args)).fetchone()[0]
-            else:
-                total = None
-                if rw is not None:
-                    try:
-                        hit = rw.get('tx:stats')
-                        if hit:
-                            total = json.loads(hit).get('total')
-                    except Exception:
-                        pass
-                if total is None:
-                    total = conn.execute('SELECT count(*) FROM transactions').fetchone()[0]
+            rows = _tx_rows(conn, where, args, fetch_n, offset)
+        has_more = False
+        if filtered and len(rows) > limit:
+            has_more = True
+            rows = rows[:limit]
+        if filtered:
+            # Tránh COUNT(*) trên 2M dòng đã JOIN — chỉ báo phân trang từng khối.
+            total = None
+        else:
+            total = _tx_total_cached()
     except psycopg.errors.QueryCanceled:
         raise HTTPException(504, 'truy van qua lau — thu loc ten/ma tai khoan')
     except psycopg.Error as e:
@@ -373,10 +423,11 @@ def list_transactions(q: str = '', account_id: str = '', limit: int = 50, offset
 
     return {
         'total': total,
+        'has_more': has_more,
         'limit': limit,
         'offset': offset,
         'q': term,
-        'account_id': account_id.strip(),
+        'account_id': aid,
         'rows': [
             {
                 'id': r[0],

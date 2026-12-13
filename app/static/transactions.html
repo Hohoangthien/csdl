@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bank Lab — Lịch sử giao dịch</title>
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <div class="wrap wrap--split">
@@ -99,11 +99,13 @@
 
     <footer class="note">Sắp xếp mới nhất trước · Tối đa 200 dòng / trang</footer>
   </div>
-  <script src="perf.js?v=7"></script>
+  <script src="perf.js?v=8"></script>
   <script>
     var limit = 50;
     var offset = 0;
-    var total = 0;
+    var total = null;
+    var statsTotal = null;
+    var hasMore = false;
     var highlightId = '';
 
     document.getElementById('q').addEventListener('keydown', function (e) {
@@ -143,6 +145,7 @@
         var res = wrapped ? wrapped.res : await fetch('/api/transactions/stats');
         var data = wrapped ? wrapped.data : await res.json();
         if (!res.ok) throw new Error(data.detail || res.statusText);
+        statsTotal = data.total;
         document.getElementById('statTotal').textContent = Number(data.total).toLocaleString('vi-VN');
         document.getElementById('statSum').textContent = fmtMoney(data.sum_amount);
         var src = data.source ? (' · ' + data.source) : '';
@@ -169,14 +172,34 @@
         var data = wrapped ? wrapped.data : await res.json();
         if (!res.ok) throw new Error(data.detail || res.statusText);
         total = data.total;
+        hasMore = !!data.has_more;
         renderTable(data.rows);
         var clientPart = wrapped ? (' · client ' + BankPerf.roundMs(wrapped.clientMs) + ' ms') : '';
+        var nRows = (data.rows && data.rows.length) || 0;
+        var filtered = !!(q || account);
+        var totalLabel;
+        if (total != null) {
+          totalLabel = total.toLocaleString('vi-VN') + ' giao dịch (toàn hệ thống)';
+        } else if (filtered) {
+          totalLabel = hasMore
+            ? '≥ ' + (offset + nRows + 1).toLocaleString('vi-VN') + ' kết quả (bỏ COUNT để nhanh)'
+            : offset + nRows + ' kết quả trên trang này';
+        } else if (statsTotal != null) {
+          totalLabel = statsTotal.toLocaleString('vi-VN') + ' giao dịch (từ thống kê)';
+        } else {
+          totalLabel = 'đang tải thống kê…';
+        }
         document.getElementById('meta').textContent =
-          'server ' + data.ms + ' ms' + clientPart + ' · ' + total.toLocaleString('vi-VN') + ' giao dịch khớp';
-        document.getElementById('pageInfo').textContent =
-          'Hiển thị ' + (total ? offset + 1 : 0) + '–' + Math.min(offset + limit, total) + ' / ' + total;
+          'server ' + data.ms + ' ms' + clientPart + ' · ' + totalLabel;
+        var pageEnd = offset + nRows;
+        var pageTotal = total != null ? total : (filtered ? null : statsTotal);
+        document.getElementById('pageInfo').textContent = pageTotal != null
+          ? ('Hiển thị ' + (nRows ? offset + 1 : 0) + '–' + pageEnd + ' / ' + pageTotal.toLocaleString('vi-VN'))
+          : ('Hiển thị ' + (nRows ? offset + 1 : 0) + '–' + pageEnd + (hasMore ? '+' : ''));
         document.getElementById('btnPrev').disabled = offset <= 0;
-        document.getElementById('btnNext').disabled = offset + limit >= total;
+        document.getElementById('btnNext').disabled = filtered
+          ? !hasMore
+          : (pageTotal != null ? offset + limit >= pageTotal : nRows < limit);
       } catch (err) {
         document.getElementById('meta').textContent = 'Lỗi: ' + err.message;
         document.getElementById('tbody').innerHTML = '';
@@ -221,7 +244,15 @@
       if (offset > 0) search(Math.max(0, offset - limit));
     }
     function nextPage() {
-      if (offset + limit < total) search(offset + limit);
+      var q = document.getElementById('q').value.trim();
+      var account = document.getElementById('account').value.trim();
+      var filtered = !!(q || account);
+      if (filtered) {
+        if (hasMore) search(offset + limit);
+        return;
+      }
+      var cap = total != null ? total : statsTotal;
+      if (cap == null || offset + limit < cap) search(offset + limit);
     }
 
     (function init() {
@@ -229,8 +260,8 @@
       if (p.get('q')) document.getElementById('q').value = p.get('q');
       if (p.get('account')) document.getElementById('account').value = p.get('account');
       if (p.get('highlight')) highlightId = p.get('highlight');
-      loadStats();
       search(0);
+      loadStats();
     })();
   </script>
 </body>

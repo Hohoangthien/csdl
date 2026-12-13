@@ -30,12 +30,12 @@ SELECT
       'Nguyễn','Trần','Lê','Phạm','Hoàng','Huỳnh','Võ','Đặng','Bùi','Đỗ',
       'Ngô','Dương','Lý','Mai','Tô','Hồ','Đinh','Lương','Vũ','Trịnh',
       'Cao','Phan','Lưu','Tạ','Châu','Quách','La','Triệu','Đào','Thái'
-    ])[1 + (g % 30)],
+    ])[1 + (g::INT % 30)],
     ' ',
     (ARRAY[
       'Văn','Thị','Đức','Ngọc','Minh','Thanh','Quốc','Hữu','Xuân','Kim',
       'Bảo','Gia','Thu','Hồng','Phương','Công','Đình','Như','Trúc','Anh'
-    ])[1 + ((g / 30) % 20)],
+    ])[1 + mod(div(g::INT, 30), 20)],
     ' ',
     (ARRAY[
       'An','Bình','Châu','Dũng','Giang','Hà','Khôi','Linh','Mai','Nam',
@@ -45,17 +45,17 @@ SELECT
       'Quỳnh','Sinh','Tiến','Vân','Bằng','Cường','Đông','Hạnh','Kiên','Liên',
       'Nhung','Quang','Sỹ','Thắng','Ánh','Bích','Diệp','Gia','Hân','Kiệt',
       'Lam','Mạnh','Ngân','Phước','Quế','Thụy','Tùng','Xuyến','Tuệ','Khánh'
-    ])[1 + ((g / 600) % 60)]
+    ])[1 + mod(div(g::INT, 600), 60)]
   ),
-  (g % 10) + 1
+  (g::INT % 10) + 1
 FROM generate_series(1, 200000) AS g;
 INSERT INTO accounts (customer_id, branch_id, balance)
   SELECT id, branch_id, (random()*100000000)::DECIMAL(18,2) FROM customers;
 CREATE TABLE IF NOT EXISTS acc_idx AS SELECT id, row_number() OVER () AS n FROM accounts;
 INSERT INTO transactions (from_account, to_account, amount)
 SELECT f.id, t.id, (random()*1000000)::DECIMAL(18,2)
-FROM generate_series(1,2000000) g
-JOIN acc_idx f ON f.n = (g % 200000) + 1
-JOIN acc_idx t ON t.n = ((g * 7919) % 200000) + 1;
+FROM generate_series(1, 2000000) AS g
+JOIN acc_idx f ON f.n = (g::INT % 200000) + 1
+JOIN acc_idx t ON t.n = ((g::INT * 7919) % 200000) + 1;
 
 SET CLUSTER SETTING server.time_until_store_dead = '1m15s';

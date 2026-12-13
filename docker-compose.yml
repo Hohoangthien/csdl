@@ -13,7 +13,7 @@ services:
       --listen-addr=0.0.0.0:26257
       --advertise-addr=${NODE_IP}:26257
       --http-addr=0.0.0.0:8080
-      --join=${M1_IP}:26257,${M2_IP}:26257,${M3_IP}:26257
+      --join=${M1_IP}:26257,${M2_IP}:26257,${M3_IP}:26257,${M4_IP}:26257,${M5_IP}:26257
       --locality=region=vn,zone=${NODE_NAME}
       --cache=512MiB --max-sql-memory=512MiB
 
@@ -49,8 +49,20 @@ services:
     environment:
       NODE_IP: ${NODE_IP}
       MASTER_IP: ${M3_IP}
-    command: >
-      sh -c "printf 'port 26379\nsentinel announce-ip %s\nsentinel announce-port 26379\nsentinel monitor mymaster %s 6379 2\nsentinel down-after-milliseconds mymaster 5000\nsentinel failover-timeout mymaster 10000\nsentinel parallel-syncs mymaster 1\n' $$NODE_IP $$MASTER_IP > /tmp/s.conf && redis-sentinel /tmp/s.conf"
+    command:
+      - sh
+      - -ec
+      - |
+        cat > /tmp/s.conf <<EOF
+        port 26379
+        sentinel announce-ip $${NODE_IP}
+        sentinel announce-port 26379
+        sentinel monitor mymaster $${MASTER_IP} 6379 2
+        sentinel down-after-milliseconds mymaster 5000
+        sentinel failover-timeout mymaster 10000
+        sentinel parallel-syncs mymaster 1
+        EOF
+        exec redis-sentinel /tmp/s.conf
 
   redis_exporter:
     image: oliver006/redis_exporter

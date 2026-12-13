@@ -1,4 +1,5 @@
 .env
+ips.env
 *.bak
 __pycache__/
 *.pyc
