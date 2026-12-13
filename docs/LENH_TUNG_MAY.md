@@ -93,7 +93,34 @@ Chi tiết: `README.md`, Word `Huong_dan_cai_dat_5_may.docx`.
 
 **Không** chạy lại `cockroach init`. Cụm 5 nút vẫn phải `node status` đủ 5.
 
-### Một lệnh (PowerShell, từ thư mục repo)
+### WSL (khuyến nghị nếu PowerShell báo `docker : not recognized`)
+
+Mở **Ubuntu/WSL**, bật **Docker Desktop** (tích *Use the WSL 2 based engine*). Repo Windows `D:\bank-lab-5nodes` → trong WSL là `/mnt/d/bank-lab-5nodes`.
+
+**Một lệnh (local5):**
+
+```bash
+cd /mnt/d/bank-lab-5nodes
+chmod +x scripts/reseed.sh
+./scripts/reseed.sh local5
+```
+
+**Tay từng bước (local5):**
+
+```bash
+cd /mnt/d/bank-lab-5nodes
+DC="docker compose -f docker-compose.local5.yml"
+
+$DC exec -T crdb1 ./cockroach sql --insecure < scripts/drop_bank.sql
+$DC exec -T crdb1 ./cockroach sql --insecure < seed.sql
+$DC exec crdb1 ./cockroach sql --insecure -e "USE bank; SELECT full_name FROM customers LIMIT 5;"
+$DC exec redis1 redis-cli FLUSHDB
+$DC restart app
+```
+
+Kiểm tra Docker trong WSL: `docker version` (phải chạy được trước khi reseed).
+
+### Một lệnh (PowerShell — cần `docker` trong PATH)
 
 **Local5 (một máy):**
 
