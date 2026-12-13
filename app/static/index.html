@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ngân hàng phân tán — Console</title>
+  <title>Chuyển tiền — Bank Lab</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="transfer.css">
 </head>
 <body>
   <div class="wrap">
@@ -16,87 +17,150 @@
           <p>CockroachDB + Redis — quản lý giao dịch</p>
         </div>
       </div>
-      <nav class="tabs" aria-label="Dieu huong">
-        <a href="index.html" class="active">Truy vấn</a>
+      <nav class="tabs" aria-label="Điều hướng">
+        <a href="index.html" class="active">Chuyển tiền</a>
         <a href="accounts.html">Tài khoản</a>
         <a href="cluster.html">Trạng thái cụm</a>
       </nav>
     </header>
 
-    <div class="grid-2">
-      <section class="card">
-        <h2>Tra cứu số dư</h2>
-        <p class="hint">Lần đầu đọc từ CockroachDB, lần sau (cache bật) từ Redis.</p>
-        <label class="field">
-          <span>Mã tài khoản (UUID)</span>
-          <input type="text" id="id" placeholder="dan id tai khoan hoac bam Lay id mau">
-        </label>
-        <div class="checkbox-row">
-          <input type="checkbox" id="cache" checked>
-          <label for="cache">Dùng cache Redis (cache-aside)</label>
+    <main class="shell">
+      <!-- Stepper -->
+      <ol class="stepper" id="stepper" aria-label="Các bước chuyển tiền">
+        <li data-step="1" class="is-current" aria-current="step"><span class="dot">1</span><span class="lbl">Thông tin</span></li>
+        <li data-step="2"><span class="dot">2</span><span class="lbl">Xác nhận</span></li>
+        <li data-step="3"><span class="dot">3</span><span class="lbl">Kết quả</span></li>
+      </ol>
+
+      <!-- Bước 1: Nhập thông tin -->
+      <section class="card panel" id="step1" aria-labelledby="t1">
+        <div class="panel-head">
+          <div>
+            <h2 id="t1" tabindex="-1">Chuyển tiền</h2>
+            <p class="hint">Chuyển nhanh giữa các tài khoản trong hệ thống · Miễn phí</p>
+          </div>
+          <button type="button" class="btn-ghost" id="sampleBtn" title="Điền sẵn 2 tài khoản lấy từ cụm để thử nhanh">⚡ Dùng tài khoản mẫu</button>
         </div>
-        <button type="button" class="primary" onclick="getBalance()">Tra so du</button>
+
+        <div class="group">
+          <span class="group-label" id="srcLabel">Từ tài khoản</span>
+          <button type="button" class="acct" id="srcBtn" aria-haspopup="dialog" aria-labelledby="srcLabel srcBtn"></button>
+          <p class="field-msg" id="srcMsg" role="alert"></p>
+        </div>
+
+        <div class="connector" aria-hidden="true"><span></span><i>↓</i><span></span></div>
+
+        <div class="group">
+          <span class="group-label" id="dstLabel">Đến tài khoản</span>
+          <button type="button" class="acct" id="dstBtn" aria-haspopup="dialog" aria-labelledby="dstLabel dstBtn"></button>
+          <p class="field-msg" id="dstMsg" role="alert"></p>
+        </div>
+
+        <div class="group amount-group">
+          <label class="group-label" for="amount">Số tiền chuyển</label>
+          <div class="amount-input" id="amountBox">
+            <input type="text" id="amount" inputmode="numeric" autocomplete="off" placeholder="0" maxlength="16" aria-describedby="amountWords amtMsg">
+            <span class="cur" aria-hidden="true">₫</span>
+          </div>
+          <p class="words" id="amountWords" aria-live="polite"></p>
+          <div class="chips" role="group" aria-label="Chọn nhanh số tiền">
+            <button type="button" class="chip" data-amt="100000">100.000</button>
+            <button type="button" class="chip" data-amt="500000">500.000</button>
+            <button type="button" class="chip" data-amt="1000000">1.000.000</button>
+            <button type="button" class="chip" data-amt="5000000">5.000.000</button>
+          </div>
+          <p class="field-msg" id="amtMsg" role="alert"></p>
+        </div>
+
+        <div class="fee-row"><span>Phí giao dịch</span><strong class="free">Miễn phí</strong></div>
+
+        <button type="button" class="primary btn-lg" id="toConfirm">Tiếp tục</button>
       </section>
 
-      <section class="card">
-        <h2>Chuyển tiền</h2>
-        <p class="hint">Giao dịch ACID trên CRDB; cache tài khoản bị xóa sau chuyển.</p>
-        <label class="field">
-          <span>Từ tài khoản</span>
-          <input type="text" id="src" placeholder="UUID nguon">
-        </label>
-        <label class="field">
-          <span>Đến tài khoản</span>
-          <input type="text" id="dst" placeholder="UUID dich">
-        </label>
-        <label class="field">
-          <span>Số tiền</span>
-          <input type="number" id="amt" value="10" min="0" step="0.01">
-        </label>
-        <button type="button" class="primary" onclick="doTransfer()">Chuyen tien</button>
+      <!-- Bước 2: Xác nhận -->
+      <section class="card panel" id="step2" aria-labelledby="t2" hidden>
+        <h2 id="t2" tabindex="-1">Xác nhận giao dịch</h2>
+        <p class="hint">Kiểm tra kỹ thông tin trước khi chuyển. Giao dịch không thể hoàn tác.</p>
+
+        <div class="confirm-amount">
+          <span>Số tiền chuyển</span>
+          <strong id="cfAmount">0 ₫</strong>
+          <em id="cfWords"></em>
+        </div>
+
+        <dl class="rows">
+          <div><dt>Từ tài khoản</dt><dd id="cfSrc"></dd></div>
+          <div><dt>Đến tài khoản</dt><dd id="cfDst"></dd></div>
+          <div><dt>Phí giao dịch</dt><dd class="free">Miễn phí</dd></div>
+          <div class="total"><dt>Tổng trừ tài khoản</dt><dd id="cfTotal"></dd></div>
+          <div><dt>Số dư sau giao dịch</dt><dd id="cfAfter"></dd></div>
+        </dl>
+
+        <div class="btn-split">
+          <button type="button" class="secondary btn-lg" id="cfBack">Quay lại</button>
+          <button type="button" class="primary btn-lg" id="cfSubmit"><span class="spinner" aria-hidden="true"></span><span class="lbl">Xác nhận chuyển</span></button>
+        </div>
       </section>
-    </div>
 
-    <section class="card" style="margin-top:20px">
-      <h2>Công cụ thí nghiệm</h2>
-      <p class="hint">Thống kê phân tán, EXPLAIN, lấy ID mẫu từ cụm.</p>
-      <div class="toolbar">
-        <button type="button" class="secondary" onclick="sampleIds()">Lay 3 id mau</button>
-        <button type="button" class="secondary" onclick="apiFetch('/api/stats/branch')">Thong ke chi nhanh</button>
-        <button type="button" class="secondary" onclick="apiFetch('/api/explain?q=' + encodeURIComponent('SELECT branch_id,count(*) FROM accounts GROUP BY branch_id'))">EXPLAIN thong ke</button>
-      </div>
-    </section>
+      <!-- Bước 3: Kết quả -->
+      <section class="card panel result" id="step3" aria-labelledby="t3" hidden aria-live="polite">
+        <div id="resultIcon" class="result-icon" aria-hidden="true"></div>
+        <h2 id="t3" tabindex="-1"></h2>
+        <p class="hint" id="resultSub"></p>
+        <div class="result-amount" id="resultAmount"></div>
 
-    <div class="output-panel">
-      <h3><span class="status-dot pulse"></span> Kết quả API (JSON)</h3>
-      <pre id="out">Chon thao tac o tren…</pre>
-    </div>
+        <dl class="rows receipt" id="receipt"></dl>
 
-    <footer class="note">Lab CSDL phan tan — CRDB luu du lieu chinh, Redis cache &amp; su kien</footer>
+        <div class="btn-split" id="resultActions"></div>
+      </section>
+
+      <!-- Công cụ lab -->
+      <details class="card lab">
+        <summary>
+          <span>🧪 Công cụ thí nghiệm CSDL phân tán</span>
+          <small>Kiểm tra cache Redis, thống kê chi nhánh, EXPLAIN</small>
+        </summary>
+        <div class="lab-body">
+          <label class="field">
+            <span>Mã tài khoản (UUID)</span>
+            <input type="text" id="id" placeholder="Dán mã tài khoản hoặc bấm “Lấy id mẫu”">
+          </label>
+          <div class="checkbox-row">
+            <input type="checkbox" id="cache" checked>
+            <label for="cache">Dùng cache Redis (cache-aside)</label>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="primary" id="labBalance">Tra số dư</button>
+            <button type="button" class="secondary" id="labSample">Lấy 3 id mẫu</button>
+            <button type="button" class="secondary" id="labStats">Thống kê chi nhánh</button>
+            <button type="button" class="secondary" id="labExplain">EXPLAIN thống kê</button>
+          </div>
+          <div class="output-panel">
+            <h3><span class="status-dot pulse"></span> Kết quả API (JSON)</h3>
+            <pre id="out">Chọn thao tác ở trên…</pre>
+          </div>
+        </div>
+      </details>
+    </main>
+
+    <footer class="note">Lab CSDL phân tán — CRDB lưu dữ liệu chính, Redis cache &amp; sự kiện</footer>
   </div>
-  <script src="app.js"></script>
-  <script>
-    function getBalance() {
-      var v = document.getElementById('id').value.trim();
-      if (!v) { document.getElementById('out').className = 'error'; document.getElementById('out').textContent = 'Nhap id tai khoan.'; return; }
-      apiFetch('/api/account/' + encodeURIComponent(v) + '?cache=' + document.getElementById('cache').checked);
-    }
-    function doTransfer() {
-      var s = document.getElementById('src').value.trim();
-      var d = document.getElementById('dst').value.trim();
-      var a = document.getElementById('amt').value;
-      if (!s || !d) { document.getElementById('out').className = 'error'; document.getElementById('out').textContent = 'Nhap day du tai khoan nguon/dich.'; return; }
-      apiFetch('/api/transfer?src=' + encodeURIComponent(s) + '&dst=' + encodeURIComponent(d) + '&amount=' + encodeURIComponent(a), { method: 'POST' });
-    }
-    async function sampleIds() {
-      var data = await apiFetch('/api/sample_ids?n=3');
-      fillSampleIds(data);
-    }
 
-    (function () {
-      var id = new URLSearchParams(location.search).get('id');
-      if (id) document.getElementById('id').value = id;
-    })();
-  </script>
+  <!-- Chọn tài khoản -->
+  <dialog class="picker" id="picker" aria-labelledby="pickerTitle">
+    <header>
+      <h3 id="pickerTitle">Chọn tài khoản</h3>
+      <button type="button" class="icon-btn" id="pickerClose" aria-label="Đóng">✕</button>
+    </header>
+    <div class="picker-search">
+      <input type="text" id="pickerQ" placeholder="Tìm theo tên hoặc mã tài khoản" autocomplete="off" aria-label="Tìm tài khoản">
+    </div>
+    <div class="picker-body" id="pickerBody" aria-live="polite"></div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+  <script src="transfer.js"></script>
 </body>
 </html>
