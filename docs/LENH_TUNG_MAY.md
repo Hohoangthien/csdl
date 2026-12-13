@@ -1,165 +1,467 @@
-# Lệnh setup từng máy (5 máy thật — `docker-compose.yml`)
+# Lệnh setup — **5 máy thật** (WSL / bash)
 
-Cả nhóm: **cùng** `ips.env` (IP Tailscale). Mỗi máy: `merge-env` → `docker compose config` → `up` đúng service.
+Chỉ dùng cho lab **5 PC** + file `docker-compose.yml`. Mọi lệnh chạy trong **Ubuntu (WSL)** trên **đúng máy vật lý** (M1 chạy trên PC M1, M2 trên PC M2, …).  
+Cần **Docker Desktop** trên Windows máy đó và bật **WSL integration** cho distro Ubuntu.
 
-**Thứ tự bật:** M3 → M2 + M4 → M1 → M5 → **M2** `init` + `seed.sql` → **M1** `restart app`
+| Máy | Vai trò | Service Docker (profile) |
+|-----|---------|---------------------------|
+| **M1** | A — App Web + CRDB n1 | `crdb`, `app` |
+| **M2** | B — CRDB n2 + Redis replica + Sentinel | `crdb`, `redis_replica`, `sentinel`, `exporter` |
+| **M3** | C — CRDB n3 + Redis master + Sentinel | `crdb`, `redis_master`, `sentinel`, `exporter` |
+| **M4** | D — CRDB n4 + Redis replica + Sentinel | `crdb`, `redis_replica`, `sentinel`, `exporter` |
+| **M5** | E — CRDB n5 + Prometheus/Grafana/watcher | `crdb`, `monitor` |
 
-## Bước chung (mỗi máy, đổi `N`)
+**Thứ tự bật:** **M3** → **M2** và **M4** (song song được) → **M1** → **M5** → trên **M2**: `init` + `seed.sql` (một lần) → trên **M1**: `restart app`.
 
-```powershell
-cd C:\bank-lab
-.\merge-env.ps1 -Machine N
-docker compose config | Select-String advertise-addr
+**Cấm:** `docker compose down -v`, chạy `cockroach init` **hai lần**, sửa `docker-compose.yml` khi chưa thống nhất nhóm.
+
+---
+
+## 0. Chuẩn bị trên cả 5 máy (làm trước khi `up`)
+
+### 0.1 Cài & kiểm tra
+
+Trên **mỗi** PC, mở WSL:
+
+```bash
+docker version
+```
+
+| Kết quả | Ý nghĩa |
+|---------|---------|
+| Hiện Client + Server | Docker OK — tiếp tục |
+| `Cannot connect` | Mở Docker Desktop trên Windows; Settings → Resources → **WSL integration** → bật Ubuntu → trong PowerShell: `wsl --shutdown` → mở lại WSL |
+
+### 0.2 Copy repo và đặt biến `REPO`
+
+Cả nhóm cùng một bản mã (Git/zip), ví dụ `D:\bank-lab-5nodes` trên Windows:
+
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+```
+
+Đổi `/mnt/d/...` nếu repo nằm ổ `C:` → `/mnt/c/bank-lab`, v.v.
+
+### 0.3 `ips.env` — IP Tailscale **giống hệt** trên cả 5 máy
+
+Trên **một** máy, sửa file `ips.env` (không commit IP thật lên Git công khai):
+
+```bash
+cd "$REPO"
+nano ips.env
+```
+
+Mỗi dòng `M1_IP` … `M5_IP` = IP Tailscale của **đúng PC** (`tailscale ip -4` trên PC đó).  
+**Copy cùng một file `ips.env`** sang M2, M3, M4, M5 (hoặc cùng commit nội bộ nhóm).
+
+### 0.4 Script ghép `.env`
+
+Một lần trên mỗi máy (hoặc sau mỗi lần pull code):
+
+```bash
+cd "$REPO"
+chmod +x scripts/merge-env.sh scripts/reseed.sh
+```
+
+`merge-env.sh` gộp `ips.env` + `mN.env` → `.env` (Docker Compose đọc `.env`).
+
+---
+
+## 1. Bước chung trên máy `N` (N = 1…5)
+
+Chạy **trên PC số N** trước mọi `docker compose up`:
+
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+```
+
+### 1.1 Ghép file môi trường
+
+```bash
+./scripts/merge-env.sh N
+```
+
+| Tham số | Việc script làm |
+|---------|------------------|
+| `N` | Đọc `ips.env` + `mN.env` → ghi `.env` |
+| | Kiểm tra không còn IP mẫu `100.x.x.N` |
+
+Ví dụ trên **M3**: `./scripts/merge-env.sh 3` → trong `.env` có `COMPOSE_PROFILES=crdb,redis_master,sentinel,exporter`, `NODE_IP` = IP M3.
+
+### 1.2 Kiểm tra cấu hình CRDB (quan trọng)
+
+```bash
+docker compose config | grep advertise-addr
+```
+
+| Kỳ vọng | Ý nghĩa |
+|---------|---------|
+| Một dòng `--advertise-addr=<IP_MÁY_HIỆN_TẠI>:26257` | Nút CRDB quảng bá đúng IP Tailscale — các máy khác join được |
+| Sai IP / placeholder | Sửa `ips.env`, chạy lại `merge-env.sh` |
+
+### 1.3 Xem container (trước/sau `up`)
+
+```bash
 docker compose ps
 ```
 
+Liệt kê container thuộc profile máy này; trước `up` thường rỗng.
+
 ---
 
-## M3 (C) — bật **trước**
+## 2. M3 (C) — bật **đầu tiên**
 
-```powershell
-.\merge-env.ps1 -Machine 3
+Redis **master** và Sentinel cần M3 sống trước M2/M4 replica.
+
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+./scripts/merge-env.sh 3
+```
+
+### 2.1 Khởi động container
+
+```bash
 docker compose up -d --build crdb redis_master sentinel redis_exporter
+```
+
+| Service | Việc làm |
+|---------|----------|
+| `crdb` | Nút CockroachDB zone n3, lưu volume `crdb-data` |
+| `redis_master` | Redis primary, AOF, port **6379** |
+| `sentinel` | Giám sát master, port **26379** |
+| `redis_exporter` | Metrics Redis, port **9121** |
+
+### 2.2 Kiểm tra Redis master
+
+```bash
 docker compose exec redis_master redis-cli ping
+```
+
+Kỳ vọng: `PONG`.
+
+```bash
 docker compose exec redis_master redis-cli info replication
 ```
 
+Kỳ vọng: `role:master`, không lỗi kết nối.
+
+### 2.3 Kiểm tra CRDB (chưa init — bình thường)
+
+```bash
+docker compose exec crdb ./cockroach node status --insecure
+```
+
+Có thể báo cluster chưa init cho đến bước M2.
+
+**Báo nhóm:** “M3 đã up, Redis PONG.”
+
 ---
 
-## M2 (B)
+## 3. M2 (B) — sau M3
 
-```powershell
-.\merge-env.ps1 -Machine 2
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+./scripts/merge-env.sh 2
+```
+
+### 3.1 Khởi động
+
+```bash
+docker compose up -d --build crdb redis_replica sentinel redis_exporter
+```
+
+| Service | Việc làm |
+|---------|----------|
+| `redis_replica` | Replica của `M3_IP:6379` (trong `m2.env` / `.env`) |
+| `crdb` | Nút CRDB n2 |
+| `sentinel`, `redis_exporter` | Giống vai trò trên M3 |
+
+### 3.2 Kiểm tra replica
+
+```bash
+docker compose exec redis_replica redis-cli info replication
+```
+
+Kỳ vọng: `role:slave` (hoặc `role:replica`), `master_host` trỏ **M3**.
+
+---
+
+## 4. M4 (D) — song song với M2 (sau M3)
+
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+./scripts/merge-env.sh 4
 docker compose up -d --build crdb redis_replica sentinel redis_exporter
 docker compose exec redis_replica redis-cli info replication
 ```
 
-**Chỉ trên M2, sau khi cả 5 máy đã `crdb` running (một lần):**
-
-```powershell
-docker compose exec crdb ./cockroach init --insecure
-docker compose exec crdb ./cockroach node status --insecure
-Get-Content seed.sql | docker compose exec -T crdb ./cockroach sql --insecure
-```
+Giống M2; `master_host` cũng là M3.
 
 ---
 
-## M4 (D)
+## 5. M1 (A) — App + CRDB (sau M2, M4 đã `crdb` running)
 
-```powershell
-.\merge-env.ps1 -Machine 4
-docker compose up -d --build crdb redis_replica sentinel redis_exporter
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+./scripts/merge-env.sh 1
 ```
 
----
+### 5.1 Khởi động
 
-## M1 (A)
-
-```powershell
-.\merge-env.ps1 -Machine 1
+```bash
 docker compose up -d --build crdb app
 ```
 
-Sau M2 seed xong:
+| Service | Việc làm |
+|---------|----------|
+| `crdb` | Nút n1 |
+| `app` | FastAPI + UI, port **8000** → `http://<M1_IP>:8000` (Tailscale/LAN) |
 
-```powershell
-docker compose restart app
-```
+App kết nối CRDB qua `CRDB_HOSTS` (5 IP) và Redis qua Sentinel (M2, M3, M4).
+
+**Chưa seed:** app có thể lỗi DB cho đến bước 6.
 
 ---
 
-## M5 (E)
+## 6. M5 (E) — Monitor (sau M1 đã `up`)
 
-```powershell
-.\merge-env.ps1 -Machine 5
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+./scripts/merge-env.sh 5
 docker compose up -d --build crdb prom_config prometheus grafana watcher
 ```
 
+| Service | Port / ghi chú |
+|---------|----------------|
+| `crdb` | Nút n5 |
+| `prometheus` | **9090** |
+| `grafana` | **3000** (admin/admin mặc định) |
+| `prom_config` | Tạo file cấu hình Prometheus (chạy xong một lần) |
+| `watcher` | Gọi API cluster trên M1 |
+
 ---
 
-## Kiểm tra kết nối
+## 7. Chỉ trên M2 — `init` cluster + `seed.sql` (**một lần**)
 
-```powershell
-Test-NetConnection <M3_IP> -Port 6379
-docker compose exec sentinel redis-cli -p 26379 sentinel master mymaster
+Khi **cả 5 máy** đã `docker compose up` và container `crdb` **running** trên M1–M5:
+
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+./scripts/merge-env.sh 2
+```
+
+### 7.1 Khởi tạo cluster CockroachDB
+
+```bash
+docker compose exec crdb ./cockroach init --insecure
+```
+
+| Kết quả | Ý nghĩa |
+|---------|---------|
+| `Cluster successfully initialized` | OK — **chỉ chạy một lần** trong đời cluster |
+| Đã init rồi | **Không** init lại — chuyển bước 7.2 |
+
+### 7.2 Kiểm tra đủ nút
+
+```bash
 docker compose exec crdb ./cockroach node status --insecure
 ```
 
-Chi tiết: `README.md`, Word `Huong_dan_cai_dat_5_may.docx`.
+Kỳ vọng: **5** dòng node `is_live` (hoặc đủ số nút CRDB nhóm triển khai).  
+Nếu thiếu nút: kiểm tra Tailscale, firewall **26257**, `--advertise-addr` từng máy.
+
+### 7.3 Nạp dữ liệu mẫu
+
+```bash
+docker compose exec -T crdb ./cockroach sql --insecure < seed.sql
+```
+
+| Nội dung seed | Ghi chú |
+|---------------|---------|
+| DB `bank`, ~200k TK, ~2M giao dịch | Có thể **vài phút** |
+| Tên khách dạng **Nguyễn Văn An**, … | |
+
+Kiểm tra nhanh:
+
+```bash
+docker compose exec crdb ./cockroach sql --insecure -e "USE bank; SELECT count(*) AS tk FROM accounts; SELECT count(*) AS gd FROM transactions; SELECT full_name FROM customers LIMIT 3;"
+```
 
 ---
 
-## Drop DB + nạp lại `seed.sql` (đổi dữ liệu mẫu, tên khách mới)
-
-**Không** chạy lại `cockroach init`. Cụm 5 nút vẫn phải `node status` đủ 5.
-
-### WSL (khuyến nghị nếu PowerShell báo `docker : not recognized`)
-
-Mở **Ubuntu/WSL**, bật **Docker Desktop** (tích *Use the WSL 2 based engine*). Repo Windows `D:\bank-lab-5nodes` → trong WSL là `/mnt/d/bank-lab-5nodes`.
-
-**Một lệnh (local5):**
+## 8. Chỉ trên M1 — restart app sau seed
 
 ```bash
-cd /mnt/d/bank-lab-5nodes
-chmod +x scripts/reseed.sh
-./scripts/reseed.sh local5
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+./scripts/merge-env.sh 1
+docker compose restart app
 ```
 
-**Tay từng bước (local5):**
+App đọc lại pool DB/cache sau khi có bảng và dữ liệu.
+
+Mở trình duyệt: `http://<M1_IP>:8000` (IP Tailscale máy M1).
+
+---
+
+## 9. Kiểm tra cuối (chạy trên máy có `crdb` + Sentinel, ví dụ M2)
+
+### 9.1 Sentinel thấy Redis master
 
 ```bash
-cd /mnt/d/bank-lab-5nodes
-DC="docker compose -f docker-compose.local5.yml"
-
-$DC exec -T crdb1 ./cockroach sql --insecure < scripts/drop_bank.sql
-$DC exec -T crdb1 ./cockroach sql --insecure < seed.sql
-$DC exec crdb1 ./cockroach sql --insecure -e "USE bank; SELECT full_name FROM customers LIMIT 5;"
-$DC exec redis1 redis-cli FLUSHDB
-$DC restart app
+cd "$REPO"
+./scripts/merge-env.sh 2
+docker compose exec sentinel redis-cli -p 26379 sentinel master mymaster
 ```
 
-Kiểm tra Docker trong WSL: `docker version` (phải chạy được trước khi reseed).
+Kỳ vọng: `ip` = **M3_IP**, `flags` có `master`.
 
-### Một lệnh (PowerShell — cần `docker` trong PATH)
+### 9.2 CockroachDB
 
-**Local5 (một máy):**
-
-```powershell
-cd D:\bank-lab-5nodes
-.\scripts\reseed.ps1 -Mode local5
+```bash
+docker compose exec crdb ./cockroach node status --insecure
 ```
 
-**5 máy thật** (chạy trên **M2**, đã `merge-env -Machine 2`):
+### 9.3 Mạng tới Redis master (từ M2 hoặc M1)
 
-```powershell
-cd C:\bank-lab
-.\scripts\reseed.ps1 -Mode 5may -Machine 2
+```bash
+M3_IP=$(grep '^M3_IP=' "$REPO/ips.env" | cut -d= -f2)
+nc -zv "$M3_IP" 6379
 ```
 
-Sau đó trên **M3**: `docker compose exec redis_master redis-cli FLUSHDB`  
-Trên **M1**: `docker compose restart app`
+Kỳ vọng: `succeeded` / `open`.
 
-### Tay từng bước
+### 9.4 Ứng dụng
 
-**Local5:**
+- Chuyển tiền trên M1: `http://<M1_IP>:8000`
+- Lịch sử GD, tài khoản, cụm: các tab trên UI
+- Grafana: `http://<M5_IP>:3000`
 
-```powershell
-cd D:\bank-lab-5nodes
-Get-Content .\scripts\drop_bank.sql | docker compose -f docker-compose.local5.yml exec -T crdb1 ./cockroach sql --insecure
-Get-Content .\seed.sql | docker compose -f docker-compose.local5.yml exec -T crdb1 ./cockroach sql --insecure
-docker compose -f docker-compose.local5.yml exec crdb1 ./cockroach sql --insecure -e "USE bank; SELECT full_name FROM customers LIMIT 5;"
-docker compose -f docker-compose.local5.yml exec redis1 redis-cli FLUSHDB
-docker compose -f docker-compose.local5.yml restart app
+---
+
+## 10. Drop database `bank` + nạp lại `seed.sql`
+
+**Không** chạy `cockroach init` lại. Cluster đã init giữ nguyên.
+
+**Trên M2:**
+
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+./scripts/merge-env.sh 2
+
+docker compose exec -T crdb ./cockroach sql --insecure < scripts/drop_bank.sql
 ```
 
-**5 máy (M2):**
+Xóa DB `bank` và dữ liệu bên trong (`CASCADE`).
 
-```powershell
-cd C:\bank-lab
-.\merge-env.ps1 -Machine 2
-Get-Content .\scripts\drop_bank.sql | docker compose exec -T crdb ./cockroach sql --insecure
-Get-Content .\seed.sql | docker compose exec -T crdb ./cockroach sql --insecure
+```bash
+docker compose exec -T crdb ./cockroach sql --insecure < seed.sql
+```
+
+Nạp lại từ đầu (vài phút).
+
+```bash
 docker compose exec crdb ./cockroach sql --insecure -e "USE bank; SELECT full_name FROM customers LIMIT 5;"
 ```
 
-Nạp `seed.sql` ~200k tài khoản có thể mất **vài phút**.
+**Trên M3** — xóa cache Redis (account/list/stats):
+
+```bash
+cd "$REPO"
+./scripts/merge-env.sh 3
+docker compose exec redis_master redis-cli FLUSHDB
+```
+
+**Trên M1** — restart app:
+
+```bash
+cd "$REPO"
+./scripts/merge-env.sh 1
+docker compose restart app
+```
+
+*(Tuỳ chọn: trên M2, `./scripts/reseed.sh 5may` chỉ thực hiện drop + seed trong container `crdb` local; vẫn cần FLUSHDB M3 + restart M1 như trên.)*
+
+---
+
+## 11. Lệnh hữu ích khác
+
+### Rebuild app sau khi sửa code (M1)
+
+```bash
+cd "$REPO"
+./scripts/merge-env.sh 1
+docker compose up -d --build app
+```
+
+### Bench / stale test (máy bất kỳ có profile `tools`, sau app chạy)
+
+```bash
+cd "$REPO"
+./scripts/merge-env.sh 1
+docker compose run --rm tools python bench.py
+```
+
+### Xem log
+
+```bash
+docker compose logs -f app
+docker compose logs -f crdb
+```
+
+---
+
+## 12. Lỗi cổng đã bị chiếm (`Bind for 0.0.0.0:8080 failed`)
+
+Thường gặp khi trên **cùng một PC** vẫn chạy **`docker-compose.local5.yml`** (crdb1 giữ **8080**, redis1 giữ **6379**, **26257**, v.v.) trong khi bạn `docker compose up` cho **5 máy thật**.
+
+**Trên PC đóng vai M2 (hoặc M1…M5): chỉ chạy một bộ compose — không chạy local5 song song.**
+
+```bash
+export REPO=/mnt/d/bank-lab-5nodes
+cd "$REPO"
+
+# Dừng lab local5 (KHÔNG dùng down -v nếu muốn giữ volume local5)
+docker compose -f docker-compose.local5.yml down
+
+# Dọn lần up 5-máy bị lỗi dở
+docker compose down
+
+# Kiểm tra 8080 / 6379 / 26257 đã trống
+ss -tln | grep -E '8080|6379|26257' || echo "OK - khong con listen"
+
+# Chạy lại đúng vai trò máy (vi du M2)
+./scripts/merge-env.sh 2
+docker compose up -d --build crdb redis_replica sentinel redis_exporter
+```
+
+Xem container đang chiếm cổng: `docker ps --format 'table {{.Names}}\t{{.Ports}}' | grep -E '8080|6379'`.
+
+---
+
+## 13. Bảng checklist nhóm
+
+| Bước | Máy | Xong khi |
+|------|-----|----------|
+| 1 | M3 | `redis-cli ping` → PONG |
+| 2 | M2, M4 | `info replication` → slave của M3 |
+| 3 | M1 | `app` + `crdb` running |
+| 4 | M5 | prometheus/grafana running |
+| 5 | M2 | `init` OK, `seed.sql` xong, `node status` đủ nút |
+| 6 | M1 | `restart app`, UI mở được |
+| 7 | M3 | `FLUSHDB` sau reseed (nếu có) |
+
+---
+
+Tài liệu mở rộng: `README.md`, `docs/MO_RONG_HUONG_DAN.md`, `docs/Huong_dan_cai_dat_5_may.docx`.
+
+*Lab một máy `docker-compose.local5.yml` — không nằm trong file này; dùng `scripts/reseed.sh local5` trên máy dev nếu cần.*
