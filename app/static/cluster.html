@@ -45,7 +45,25 @@
       </section>
     </div>
 
-    <footer class="note">DB Console CRDB: cổng 8080 trên node đầu (WSL: xem README-WSL3)</footer>
+    <section class="card" style="margin-top:20px">
+      <h2>Giám sát &amp; công cụ</h2>
+      <p class="hint">Mở tab mới. Prometheus/Grafana chạy trên <strong>M5</strong> (nhập IP Tailscale một lần — lưu trên trình duyệt).</p>
+      <div class="tool-monitor-row">
+        <label class="tool-monitor-label" for="m5Ip">IP máy M5</label>
+        <input type="text" id="m5Ip" class="tool-monitor-input" placeholder="vd. 100.117.0.95" autocomplete="off" spellcheck="false">
+        <div class="btn-row" id="monitorLinks">
+          <a class="btn secondary" id="linkProm" href="#" target="_blank" rel="noopener noreferrer">Prometheus :9090</a>
+          <a class="btn secondary" id="linkPromTargets" href="#" target="_blank" rel="noopener noreferrer">Targets</a>
+          <a class="btn secondary" id="linkGraf" href="#" target="_blank" rel="noopener noreferrer">Grafana :3000</a>
+        </div>
+      </div>
+      <p class="hint" style="margin-top:16px;margin-bottom:8px">CockroachDB Admin UI (cổng 8080 trên từng node):</p>
+      <div class="btn-row" id="crdbLinks">
+        <span style="color:var(--muted);font-size:0.88rem">Đang tải danh sách node…</span>
+      </div>
+    </section>
+
+    <footer class="note">Grafana mặc định admin/admin · Data source Prometheus: <code>http://prometheus:9090</code> (trong Docker M5)</footer>
   </div>
   <script src="app.js"></script>
   <script>
@@ -54,6 +72,63 @@
       stale: 'Node ngừng cập nhật trạng thái',
       gossip_down: 'Cụm đánh dấu node không còn hoạt động'
     };
+    var M5_STORAGE_KEY = 'bankLabM5Ip';
+
+    function hostFromAddr(addr) {
+      if (!addr) return '';
+      var s = String(addr).trim();
+      if (s.indexOf('[') === 0) {
+        var end = s.indexOf(']');
+        return end > 0 ? s.slice(1, end) : s;
+      }
+      var i = s.lastIndexOf(':');
+      return i > 0 ? s.slice(0, i) : s;
+    }
+
+    function syncMonitorLinks() {
+      var ip = (document.getElementById('m5Ip').value || '').trim();
+      var prom = document.getElementById('linkProm');
+      var targets = document.getElementById('linkPromTargets');
+      var graf = document.getElementById('linkGraf');
+      if (!ip) {
+        prom.href = '#';
+        targets.href = '#';
+        graf.href = '#';
+        prom.setAttribute('aria-disabled', 'true');
+        targets.setAttribute('aria-disabled', 'true');
+        graf.setAttribute('aria-disabled', 'true');
+        return;
+      }
+      try { localStorage.setItem(M5_STORAGE_KEY, ip); } catch (e) {}
+      var base = 'http://' + ip;
+      prom.href = base + ':9090/';
+      targets.href = base + ':9090/targets';
+      graf.href = base + ':3000/';
+      prom.removeAttribute('aria-disabled');
+      targets.removeAttribute('aria-disabled');
+      graf.removeAttribute('aria-disabled');
+    }
+
+    function renderCrdbLinks(cockroach) {
+      var el = document.getElementById('crdbLinks');
+      if (!cockroach || !cockroach.length) {
+        el.innerHTML = '<span style="color:var(--muted);font-size:0.88rem">Chưa có địa chỉ node.</span>';
+        return;
+      }
+      var seen = {};
+      var parts = [];
+      cockroach.forEach(function (x) {
+        var host = hostFromAddr(x[1]);
+        if (!host || seen[host]) return;
+        seen[host] = true;
+        var label = x[0] != null ? 'Node ' + x[0] : host;
+        parts.push(
+          '<a class="btn secondary" href="http://' + host + ':8080/" target="_blank" rel="noopener noreferrer">' +
+          'Console ' + label + '</a>'
+        );
+      });
+      el.innerHTML = parts.length ? parts.join('') : '<span style="color:var(--muted);font-size:0.88rem">Chưa có địa chỉ node.</span>';
+    }
 
     function renderNodes(cockroach) {
       var el = document.getElementById('n');
@@ -112,6 +187,7 @@
         var c = await (await fetch('/api/cluster')).json();
         renderNodes(c.cockroach);
         renderRedis(c.redis);
+        renderCrdbLinks(c.cockroach);
         var ev = await (await fetch('/api/events')).json();
         renderEvents(ev);
       } catch (err) {
@@ -119,6 +195,22 @@
           '<p style="color:var(--danger);margin:0">Khong goi duoc API: ' + err.message + '</p>';
       }
     }
+
+    (function initMonitor() {
+      var inp = document.getElementById('m5Ip');
+      try {
+        var saved = localStorage.getItem(M5_STORAGE_KEY);
+        if (saved) inp.value = saved;
+      } catch (e) {}
+      inp.addEventListener('input', syncMonitorLinks);
+      inp.addEventListener('change', syncMonitorLinks);
+      document.getElementById('monitorLinks').addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (t.tagName === 'A' && t.getAttribute('aria-disabled') === 'true') ev.preventDefault();
+      });
+      syncMonitorLinks();
+    })();
+
     tick();
     setInterval(tick, 2000);
   </script>

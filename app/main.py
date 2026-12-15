@@ -13,6 +13,7 @@ SENTINELS = [(h.split(':')[0], int(h.split(':')[1])) for h in
              os.environ.get('SENTINELS', 'localhost:26379').split(',') if h.strip()]
 DSN = 'postgresql://root@' + CRDB_HOSTS + '/bank?sslmode=disable'
 REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+TX_LIST_STATEMENT_TIMEOUT_MS = int(os.environ.get('TX_LIST_STATEMENT_TIMEOUT_MS', '60000'))
 
 pool = ConnectionPool(DSN, min_size=2, max_size=10, open=True)
 sent = Sentinel(SENTINELS, socket_timeout=0.5) if SENTINELS else None
@@ -448,7 +449,7 @@ def list_transactions(
     for attempt in range(4):
         try:
             with pool.connection() as conn:
-                conn.execute('SET statement_timeout = 30000')
+                conn.execute(f'SET statement_timeout = {TX_LIST_STATEMENT_TIMEOUT_MS}')
                 rows = _tx_rows(conn, where, args, fetch_n, offset)
             break
         except psycopg.errors.QueryCanceled:
