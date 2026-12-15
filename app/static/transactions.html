@@ -160,7 +160,8 @@
       offset = newOffset;
       var q = document.getElementById('q').value.trim();
       var account = document.getElementById('account').value.trim();
-      var url = '/api/transactions?limit=' + limit + '&offset=' + offset;
+      var useCache = window.BankPerf ? BankPerf.useRedisCache() : true;
+      var url = '/api/transactions?limit=' + limit + '&offset=' + offset + '&cache=' + useCache;
       if (q) url += '&q=' + encodeURIComponent(q);
       if (account) url += '&account_id=' + encodeURIComponent(account);
       document.getElementById('meta').textContent = 'Đang tải…';
@@ -175,6 +176,8 @@
         hasMore = !!data.has_more;
         renderTable(data.rows);
         var clientPart = wrapped ? (' · client ' + BankPerf.roundMs(wrapped.clientMs) + ' ms') : '';
+        var src = data.source ? (' · nguồn: ' + data.source) : '';
+        var cs = data.cache_status ? (' · cache: ' + data.cache_status) : '';
         var nRows = (data.rows && data.rows.length) || 0;
         var filtered = !!(q || account);
         var totalLabel;
@@ -190,7 +193,7 @@
           totalLabel = 'đang tải thống kê…';
         }
         document.getElementById('meta').textContent =
-          'server ' + data.ms + ' ms' + clientPart + ' · ' + totalLabel;
+          'server ' + data.ms + ' ms' + clientPart + src + cs + ' · ' + totalLabel;
         var pageEnd = offset + nRows;
         var pageTotal = total != null ? total : (filtered ? null : statsTotal);
         document.getElementById('pageInfo').textContent = pageTotal != null
