@@ -443,23 +443,33 @@ def list_transactions(
     where, args = _transactions_where(term, aid)
     filtered = bool(term or aid)
     fetch_n = limit + 1 if filtered else limit
-    try:
-        with pool.connection() as conn:
-            conn.execute('SET statement_timeout = 30000')
-            rows = _tx_rows(conn, where, args, fetch_n, offset)
-        has_more = False
-        if filtered and len(rows) > limit:
-            has_more = True
-            rows = rows[:limit]
-        if filtered:
-            # Tránh COUNT(*) trên ~225k dòng đã JOIN — chỉ báo phân trang từng khối.
-            total = None
-        else:
-            total = _tx_total_cached()
-    except psycopg.errors.QueryCanceled:
-        raise HTTPException(504, 'truy van qua lau — thu loc ten/ma tai khoan')
-    except psycopg.Error as e:
-        raise HTTPException(503, str(e).split('\n')[0][:120])
+    rows = None
+    last_pg: psycopg.Error | None = None
+    for attempt in range(4):
+        try:
+            with pool.connection() as conn:
+                conn.execute('SET statement_timeout = 30000')
+                rows = _tx_rows(conn, where, args, fetch_n, offset)
+            break
+        except psycopg.errors.QueryCanceled:
+            raise HTTPException(504, 'truy van qua lau — thu loc ten/ma tai khoan')
+        except psycopg.Error as e:
+            last_pg = e
+            if 'too far in future' in str(e) and attempt < 3:
+                time.sleep(0.05 * (attempt + 1))
+                continue
+            raise HTTPException(503, str(e).split('\n')[0][:120]) from e
+    else:
+        if last_pg:
+            raise HTTPException(503, str(last_pg).split('\n')[0][:120]) from last_pg
+    has_more = False
+    if filtered and len(rows) > limit:
+        has_more = True
+        rows = rows[:limit]
+    if filtered:
+        total = None
+    else:
+        total = _tx_total_cached()
 
     payload = {
         'total': total,
