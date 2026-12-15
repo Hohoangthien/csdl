@@ -203,7 +203,8 @@ input:focus {
 }
 
 button,
-.btn {
+.btn,
+a.btn {
   padding: 10px 16px;
   border: none;
   border-radius: 8px;
@@ -212,6 +213,12 @@ button,
   cursor: pointer;
   font-family: inherit;
   transition: transform 0.1s, filter 0.15s;
+}
+
+a.btn {
+  display: inline-block;
+  text-decoration: none;
+  line-height: 1.25;
 }
 
 button:active {
@@ -362,6 +369,35 @@ button.secondary:hover {
   border: 1px solid var(--border);
   font-family: var(--mono);
   font-size: 0.82rem;
+}
+
+.tool-monitor-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.tool-monitor-label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.tool-monitor-input {
+  flex: 1 1 160px;
+  max-width: 220px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+
+a.btn[aria-disabled='true'] {
+  opacity: 0.45;
+  pointer-events: none;
+  cursor: not-allowed;
 }
 
 .events-list {
