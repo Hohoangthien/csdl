@@ -45,6 +45,10 @@ def _accounts_list_key(term: str, limit: int, offset: int) -> str:
     return 'accounts:list:%s:%s:%s' % (term, limit, offset)
 
 
+def _transactions_list_key(q: str, account_id: str, limit: int, offset: int) -> str:
+    return 'tx:list:%s:%s:%s:%s' % (q, account_id, limit, offset)
+
+
 def _invalidate_tx_stats_cache():
     if rw is None:
         return
@@ -96,6 +100,16 @@ def _invalidate_accounts_list_cache():
         return
     try:
         for key in rw.scan_iter('accounts:list:*', count=200):
+            rw.delete(key)
+    except Exception:
+        pass
+
+
+def _invalidate_transactions_list_cache():
+    if rw is None:
+        return
+    try:
+        for key in rw.scan_iter('tx:list:*', count=200):
             rw.delete(key)
     except Exception:
         pass
@@ -187,6 +201,7 @@ def transfer(src: str, dst: str, amount: Decimal):
         try:
             rw.delete('acc:' + src, 'acc:' + dst)
             _invalidate_accounts_list_cache()
+            _invalidate_transactions_list_cache()
             _bump_tx_stats_cache(amount)
             rw.incr('stats:transfers')
         except Exception:
@@ -249,7 +264,7 @@ def list_accounts(q: str = '', limit: int = 50, offset: int = 0, cache: bool = T
 
     where, args = _accounts_search_where(term)
     from_sql = 'FROM accounts a JOIN customers c ON c.id = a.customer_id' + where
-    # Picker (limit nhỏ): bỏ COUNT(*) — quét 200k dòng là nguyên nhân ~3s.
+    # Picker (limit nhỏ): bỏ COUNT(*) — quét 30k dòng là nguyên nhân ~3s.
     skip_count = limit <= 20 and offset == 0
     try:
         with pool.connection() as conn:
@@ -260,7 +275,7 @@ def list_accounts(q: str = '', limit: int = 50, offset: int = 0, cache: bool = T
                 tuple(args) + (limit, offset),
             ).fetchall()
             if skip_count:
-                total = len(rows) if term else 200000
+                total = len(rows) if term else 30000
             else:
                 total = conn.execute('SELECT count(*) ' + from_sql, tuple(args)).fetchone()[0]
     except psycopg.errors.QueryCanceled:
@@ -307,7 +322,7 @@ _TX_SELECT = (
 
 
 def _tx_rows(conn, where: str, args: list, limit: int, offset: int):
-    """Lấy một trang GD: với bảng 2M dòng, ưu tiên quét index created_at rồi mới JOIN tên."""
+    """Lấy một trang GD: ~225k dòng, ưu tiên quét index created_at rồi mới JOIN tên."""
     if not where:
         sql = (
             'WITH page AS ('
@@ -395,12 +410,36 @@ def transactions_stats():
 
 
 @app.get('/api/transactions')
-def list_transactions(q: str = '', account_id: str = '', limit: int = 50, offset: int = 0):
+def list_transactions(
+    q: str = '',
+    account_id: str = '',
+    limit: int = 50,
+    offset: int = 0,
+    cache: bool = True,
+):
     t0 = time.perf_counter()
     limit = min(max(1, limit), 200)
     offset = max(0, offset)
     term = q.strip()
     aid = account_id.strip()
+    list_key = _transactions_list_key(term, aid, limit, offset)
+    cache_status = 'off' if not cache else 'miss'
+
+    if cache:
+        if rw is None:
+            cache_status = 'redis_unavailable'
+        else:
+            try:
+                hit = rw.get(list_key)
+                if hit:
+                    data = json.loads(hit)
+                    data['source'] = 'redis'
+                    data['cache_status'] = 'hit'
+                    data['ms'] = ms(t0)
+                    return data
+            except Exception:
+                cache_status = 'redis_error'
+
     where, args = _transactions_where(term, aid)
     filtered = bool(term or aid)
     fetch_n = limit + 1 if filtered else limit
@@ -413,7 +452,7 @@ def list_transactions(q: str = '', account_id: str = '', limit: int = 50, offset
             has_more = True
             rows = rows[:limit]
         if filtered:
-            # Tránh COUNT(*) trên 2M dòng đã JOIN — chỉ báo phân trang từng khối.
+            # Tránh COUNT(*) trên ~225k dòng đã JOIN — chỉ báo phân trang từng khối.
             total = None
         else:
             total = _tx_total_cached()
@@ -422,7 +461,7 @@ def list_transactions(q: str = '', account_id: str = '', limit: int = 50, offset
     except psycopg.Error as e:
         raise HTTPException(503, str(e).split('\n')[0][:120])
 
-    return {
+    payload = {
         'total': total,
         'has_more': has_more,
         'limit': limit,
@@ -442,8 +481,22 @@ def list_transactions(q: str = '', account_id: str = '', limit: int = 50, offset
             for r in rows
         ],
         'source': 'cockroachdb',
+        'cache_status': cache_status,
         'ms': ms(t0),
     }
+    if cache and rw is not None:
+        try:
+            store = {
+                k: v
+                for k, v in payload.items()
+                if k not in ('source', 'cache_status', 'ms')
+            }
+            rw.set(list_key, json.dumps(store), ex=45)
+            if cache_status == 'miss':
+                payload['cache_status'] = 'stored'
+        except Exception:
+            payload['cache_status'] = 'redis_error'
+    return payload
 
 
 @app.get('/api/transactions/{tx_id}')
